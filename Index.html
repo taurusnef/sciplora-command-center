@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SciPlora Command Center</title>
+  <!-- Free Google Font; the system font stack is used if it cannot load. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <!-- Shown until getAppBootstrap() answers; replaced by an error card if it fails. -->
+  <div id="boot" class="boot" role="status" aria-live="polite">
+    <div class="card">
+      <div class="spinner" aria-hidden="true"></div>
+      <div class="strong">Loading SciPlora Command Center…</div>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <div>
+          <div class="brand-name" id="brandName">SciPlora</div>
+          <div class="brand-sub">Command Center</div>
+        </div>
+      </div>
+
+      <div class="identity">
+        <div class="avatar" aria-hidden="true"><span id="avatarInitial">S</span></div>
+        <div class="identity-name" id="identityName">SciPlora Team</div>
+        <div class="identity-email" id="identityEmail"></div>
+      </div>
+
+      <nav>
+        <ul class="nav" id="nav">
+          <li><button type="button" data-view="overview"></button></li>
+          <li><button type="button" data-view="episodes"></button></li>
+          <li><button type="button" data-view="production"></button></li>
+          <li><button type="button" data-view="publishing"></button></li>
+          <li><button type="button" data-view="analytics"></button></li>
+          <li><button type="button" data-view="settings"></button></li>
+        </ul>
+      </nav>
+
+      <div class="sidebar-foot" id="sidebarFoot" aria-live="polite"></div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+
+    <main class="main" id="main">
+      <div class="topbar">
+        <button type="button" class="btn btn-icon" id="menuBtn" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"></button>
+        <div>
+          <div class="topbar-title" id="topbarTitle">Overview</div>
+          <div class="topbar-sub">SciPlora Command Center</div>
+        </div>
+      </div>
+      <div id="view" tabindex="-1"></div>
+    </main>
+  </div>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <div id="modalRoot"></div>
+
+  <?!= include('Scripts'); ?>
+</body>
+</html>

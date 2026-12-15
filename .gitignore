@@ -1,0 +1,13 @@
+node_modules/
+.clasp.json
+.clasprc.json
+
+# Secrets and exports
+.env*
+client_secret*.json
+credentials*.json
+*.csv
+
+# Kept on this computer only: internal work log and a design reference made by someone else
+DEVELOPMENT_LOG.md
+references/

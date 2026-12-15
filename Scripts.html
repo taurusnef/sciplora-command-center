@@ -1,0 +1,2347 @@
+<script>
+/* =============================================================================
+ * SciPlora Command Center — dashboard client (Phase 1)
+ * Vanilla JavaScript. Talks to the server only through google.script.run.
+ * Every server response is { success, data, message }.
+ * All user/database text is HTML-escaped with esc() before rendering.
+ * ===========================================================================*/
+(function () {
+  'use strict';
+
+  /* ============================ State ============================ */
+  var App = {
+    boot: null,          // getAppBootstrap() data
+    view: 'overview',
+    navToken: 0,         // guards against late responses from a previous view
+    cache: {}            // last loaded data per view (for filters without refetch)
+  };
+
+  var VIEWS = {
+    overview: { label: 'Overview', icon: 'grid' },
+    episodes: { label: 'Episodes', icon: 'film' },
+    production: { label: 'Production', icon: 'clipboard' },
+    publishing: { label: 'Publishing', icon: 'send' },
+    analytics: { label: 'Analytics', icon: 'chart' },
+    settings: { label: 'Settings', icon: 'gear' }
+  };
+
+  var PLATFORM_SHORT = { YOUTUBE: 'YT', INSTAGRAM: 'IG', TIKTOK: 'TT', FACEBOOK: 'FB' };
+  var STEP_CYCLE = { PENDING: 'IN_PROGRESS', IN_PROGRESS: 'DONE', DONE: 'PENDING' };
+  var STEP_LABEL = { PENDING: 'Pending', IN_PROGRESS: 'In progress', DONE: 'Done' };
+  var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  /* ============================ Icons (inline SVG) ============================ */
+  var ICON_PATHS = {
+    grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+    film: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 4v16M17 4v16M3 9h4M17 9h4M3 15h4M17 15h4"/>',
+    clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 12l2 2 4-4"/>',
+    send: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7z"/>',
+    chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/>',
+    trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+    external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    check: '<path d="m5 12 5 5 9-10"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4V8z"/>',
+    star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    chevL: '<path d="m15 6-6 6 6 6"/>',
+    chevR: '<path d="m9 6 6 6-6 6"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/>',
+    shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/><path d="m9 12 2 2 4-4"/>',
+    bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 20a2 2 0 0 0 4 0"/>',
+    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+    upload: '<path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>',
+    alert: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>'
+  };
+  function icon(name, size) {
+    var s = size || 18;
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[name] || '') + '</svg>';
+  }
+
+  /* ============================ Helpers ============================ */
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  /** Escapes text for safe insertion into HTML (content and attributes). */
+  function esc(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function fmtNum(n) {
+    if (n === null || n === undefined || n === '') return '—';
+    return Number(n).toLocaleString('en-US');
+  }
+
+  /** Stored timestamps are Jakarta local time with +07:00; read the parts directly. */
+  function datePart(iso) { return iso ? String(iso).slice(0, 10) : ''; }
+  function timePart(iso) { return iso && String(iso).length >= 16 ? String(iso).slice(11, 16) : ''; }
+  function keyToUTC(key) { var p = key.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); }
+  function fmtDate(iso) {
+    if (!iso) return '—';
+    var d = keyToUTC(datePart(iso));
+    return DOW[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear();
+  }
+  function fmtDateTime(iso) {
+    if (!iso) return '—';
+    var t = timePart(iso);
+    return fmtDate(iso) + (t ? ' · ' + t : '');
+  }
+  function fmtAgo(iso) {
+    if (!iso) return '';
+    var diff = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (isNaN(diff)) return fmtDateTime(iso);
+    if (diff < 60) return 'just now';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+    if (diff < 86400 * 7) return Math.floor(diff / 86400) + 'd ago';
+    return fmtDate(iso);
+  }
+  /** ISO (+07:00) → value for <input type="datetime-local">. */
+  function toLocalInput(iso) { return iso ? String(iso).slice(0, 16) : ''; }
+  function addDays(key, n) {
+    var d = keyToUTC(key); d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  var SETTING_LABELS = {
+    cta_default: 'Default call to action', hashtags_default: 'Hashtags (all platforms)',
+    hashtags_youtube: 'YouTube hashtags', hashtags_instagram: 'Instagram hashtags',
+    hashtags_tiktok: 'TikTok hashtags', hashtags_facebook: 'Facebook hashtags',
+    publishing_target_per_week: 'Videos per week', daily_job_hour: 'Daily reminder hour',
+    weekly_report_hour: 'Weekly report hour', drive_root_folder_id: 'Drive root folder ID',
+    production_auto_status: 'Auto status from checklist'
+  };
+  function humanize(key) {
+    if (SETTING_LABELS[key]) return SETTING_LABELS[key];
+    return String(key).replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  function platformLabel(p) { return (App.boot && App.boot.platformLabels[p]) || p; }
+
+  /** Calls a server function. Resolves with data; rejects with an Error. */
+  function api() {
+    return apiFull.apply(null, arguments).then(function (res) { return res.data; });
+  }
+  /** Like api(), but resolves with { data, message } so the server's message can be shown. */
+  function apiFull(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      if (!window.google || !google.script || !google.script.run) {
+        reject(new Error('This page must be opened as the Apps Script web app.'));
+        return;
+      }
+      var runner = google.script.run
+        .withSuccessHandler(function (res) {
+          if (res && res.success) resolve({ data: res.data, message: res.message || '' });
+          else reject(new Error((res && res.message) || 'The server returned an unexpected response.'));
+        })
+        .withFailureHandler(function (err) {
+          reject(new Error((err && err.message) || 'Connection to the server failed. Please try again.'));
+        });
+      runner[fn].apply(runner, args);
+    });
+  }
+
+  /* ---------- Status badges ---------- */
+  var STATUS_CLASS = {
+    IDEA: 'b-draft', DRAFT: 'b-draft', PENDING: 'b-draft', NEW: 'b-draft',
+    APPROVED: 'b-progress', 'SCRIPT READY': 'b-progress', 'ASSET READY': 'b-progress', ANIMATION: 'b-progress',
+    RENDERING: 'b-progress', REVIEW: 'b-progress', IN_PROGRESS: 'b-progress',
+    'READY TO PUBLISH': 'b-ready', READY: 'b-ready', SCHEDULED: 'b-ready',
+    PUBLISHED: 'b-success', DONE: 'b-success', SUCCESS: 'b-success',
+    FAILED: 'b-danger', REJECTED: 'b-danger', FAILURE: 'b-danger',
+    'ON HOLD': 'b-neutral', CANCELLED: 'b-neutral', INFO: 'b-neutral'
+  };
+  function badge(status) {
+    if (!status) return '<span class="badge b-neutral">—</span>';
+    return '<span class="badge ' + (STATUS_CLASS[status] || 'b-neutral') + '">' + esc(STEP_LABEL[status] || status) + '</span>';
+  }
+  function progress(pct) {
+    var v = Math.max(0, Math.min(100, Number(pct) || 0));
+    return '<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + v + '">' +
+      '<div class="progress-track"><div class="progress-fill' + (v === 100 ? ' done' : '') + '" style="width:' + v + '%"></div></div>' +
+      '<span class="progress-value">' + v + '%</span></div>';
+  }
+  function platformDots(map) {
+    var enabled = App.boot.platformsEnabled;
+    return '<div class="platform-dots">' + enabled.map(function (p) {
+      var s = map && map[p];
+      return '<span class="pd' + (s ? ' s-' + s : '') + '" title="' + esc(platformLabel(p) + ': ' + (s || 'no record')) + '">' + PLATFORM_SHORT[p] + '</span>';
+    }).join('') + '</div>';
+  }
+  function empty(iconName, title, text, actionHtml, compact) {
+    return '<div class="empty' + (compact ? ' compact' : '') + '"><div class="empty-icon">' + icon(iconName, 24) + '</div>' +
+      '<h3>' + esc(title) + '</h3>' + (text ? '<p>' + esc(text) + '</p>' : '') + (actionHtml || '') + '</div>';
+  }
+  function pageHead(title, sub, actionsHtml) {
+    return '<header class="page-head"><div><h1 class="page-title">' + esc(title) + '</h1>' +
+      (sub ? '<p class="page-sub">' + esc(sub) + '</p>' : '') + '</div>' +
+      '<div class="head-actions">' + (actionsHtml || '') + '</div></header>';
+  }
+  function skeleton(cards) {
+    var s = '<div class="stats">';
+    for (var i = 0; i < (cards || 6); i++) s += '<div class="skeleton sk-card"></div>';
+    s += '</div><div class="card"><div class="skeleton sk-line" style="width:40%"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line" style="width:70%"></div></div>';
+    return s;
+  }
+  function errorCard(message, retryView) {
+    return '<div class="card error-card"><div class="section-title">Something went wrong</div><p>' + esc(message) +
+      '</p><button type="button" class="btn btn-secondary" data-action="retry" data-view="' + esc(retryView) + '">' + icon('refresh', 16) + ' Try again</button></div>';
+  }
+
+  /* ---------- Busy buttons ---------- */
+  function setBusy(btn, busy) {
+    if (!btn) return;
+    if (busy) { btn.setAttribute('aria-busy', 'true'); btn.disabled = true; }
+    else { btn.removeAttribute('aria-busy'); btn.disabled = false; }
+  }
+
+  /* ============================ Toasts ============================ */
+  function toast(message, type) {
+    var el = document.createElement('div');
+    el.className = 'toast ' + (type || '');
+    el.innerHTML = '<span>' + esc(message) + '</span><button type="button" aria-label="Dismiss">×</button>';
+    $('#toasts').appendChild(el);
+    var remove = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    el.querySelector('button').addEventListener('click', remove);
+    setTimeout(remove, type === 'error' ? 8000 : 4000);
+  }
+
+  /* ============================ Modals ============================ */
+  var modalStack = [];
+  /**
+   * Opens a modal. opts: { title, body, footer, size, onOpen(root) }.
+   * Returns { root, close }.
+   */
+  function openModal(opts) {
+    var overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.innerHTML = '<div class="modal ' + (opts.size || '') + '" role="dialog" aria-modal="true" aria-labelledby="mt' + modalStack.length + '">' +
+      '<div class="modal-head"><h2 id="mt' + modalStack.length + '">' + esc(opts.title) + '</h2>' +
+      '<button type="button" class="btn btn-ghost btn-icon" data-close aria-label="Close">' + icon('close') + '</button></div>' +
+      '<div class="modal-body">' + opts.body + '</div>' +
+      (opts.footer ? '<div class="modal-foot">' + opts.footer + '</div>' : '') + '</div>';
+    var prevFocus = document.activeElement;
+    var handle = {
+      root: overlay,
+      close: function () {
+        if (!overlay.parentNode) return;
+        overlay.parentNode.removeChild(overlay);
+        modalStack.splice(modalStack.indexOf(handle), 1);
+        if (opts.onClose) opts.onClose();
+        if (prevFocus && prevFocus.focus) prevFocus.focus();
+      }
+    };
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay || e.target.closest('[data-close]')) handle.close();
+    });
+    $('#modalRoot').appendChild(overlay);
+    modalStack.push(handle);
+    var first = overlay.querySelector('input:not([type=hidden]):not([readonly]), select, textarea, .modal-foot .btn');
+    if (first) first.focus();
+    if (opts.onOpen) opts.onOpen(overlay, handle);
+    return handle;
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modalStack.length) modalStack[modalStack.length - 1].close();
+  });
+
+  /** Confirmation dialog. Resolves true/false. */
+  function confirmDialog(opts) {
+    return new Promise(function (resolve) {
+      var decided = false;
+      var m = openModal({
+        title: opts.title || 'Please confirm', size: 'sm',
+        body: '<p class="mt-0">' + esc(opts.message) + '</p>' + (opts.detail ? '<p class="muted small mb-0">' + esc(opts.detail) + '</p>' : ''),
+        footer: '<button type="button" class="btn btn-soft" data-close>Cancel</button>' +
+          '<button type="button" class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-ok>' + esc(opts.confirmLabel || 'Confirm') + '</button>',
+        onClose: function () { if (!decided) resolve(false); }
+      });
+      m.root.querySelector('[data-ok]').addEventListener('click', function () { decided = true; m.close(); resolve(true); });
+    });
+  }
+
+  /* ============================ Form helpers ============================ */
+  function field(opts) {
+    var id = 'f_' + opts.name;
+    var val = opts.value === undefined || opts.value === null ? '' : opts.value;
+    var attrs = (opts.required ? ' required' : '') + (opts.maxlength ? ' maxlength="' + opts.maxlength + '"' : '') +
+      (opts.readonly ? ' readonly' : '') + (opts.placeholder ? ' placeholder="' + esc(opts.placeholder) + '"' : '') +
+      (opts.min !== undefined ? ' min="' + opts.min + '"' : '') + (opts.max !== undefined ? ' max="' + opts.max + '"' : '') +
+      (opts.step ? ' step="' + opts.step + '"' : '') + (opts.list ? ' list="' + opts.list + '"' : '');
+    var control;
+    if (opts.type === 'textarea') {
+      control = '<textarea class="textarea" id="' + id + '" name="' + opts.name + '"' + attrs + '>' + esc(val) + '</textarea>';
+    } else if (opts.type === 'select') {
+      control = '<select class="select" id="' + id + '" name="' + opts.name + '"' + attrs + (opts.disabled ? ' disabled' : '') + '>' +
+        opts.options.map(function (o) {
+          var v = typeof o === 'object' ? o.value : o, l = typeof o === 'object' ? o.label : o;
+          return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + esc(l) + '</option>';
+        }).join('') + '</select>';
+    } else {
+      control = '<input class="input" type="' + (opts.type || 'text') + '" id="' + id + '" name="' + opts.name + '" value="' + esc(val) + '"' + attrs + '>';
+    }
+    return '<div class="field' + (opts.full ? ' full' : '') + '"><label for="' + id + '">' + esc(opts.label) + (opts.required ? ' *' : '') + '</label>' +
+      control + (opts.hint ? '<span class="hint">' + esc(opts.hint) + '</span>' : '') + '<span class="error" data-error-for="' + opts.name + '"></span></div>';
+  }
+  function formValues(form) {
+    var out = {};
+    $$('input, select, textarea', form).forEach(function (el) {
+      if (!el.name || el.disabled) return;
+      out[el.name] = el.value;
+    });
+    return out;
+  }
+  function clearErrors(form) {
+    $$('.field', form).forEach(function (f) { f.classList.remove('invalid'); });
+    $$('[data-error-for]', form).forEach(function (e) { e.textContent = ''; });
+    var fe = $('.form-error', form); if (fe) { fe.textContent = ''; fe.classList.remove('show'); }
+  }
+  function fieldError(form, name, msg) {
+    var e = $('[data-error-for="' + name + '"]', form);
+    if (e) { e.textContent = msg; e.closest('.field').classList.add('invalid'); }
+  }
+  function formError(form, msg) {
+    var fe = $('.form-error', form);
+    if (fe) { fe.textContent = msg; fe.classList.add('show'); fe.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /* ============================ Navigation ============================ */
+  function initNav() {
+    $$('#nav button').forEach(function (b) {
+      var v = VIEWS[b.getAttribute('data-view')];
+      b.innerHTML = icon(v.icon, 19) + '<span>' + esc(v.label) + '</span>';
+      b.addEventListener('click', function () { navigate(b.getAttribute('data-view')); });
+    });
+    $('#menuBtn').innerHTML = icon('menu', 20);
+    $('#menuBtn').addEventListener('click', function () { toggleNav(true); });
+    $('#scrim').addEventListener('click', function () { toggleNav(false); });
+  }
+  function toggleNav(open) {
+    $('#app').classList.toggle('nav-open', open);
+    $('#menuBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function navigate(view, opts) {
+    if (!VIEWS[view]) view = 'overview';
+    App.view = view;
+    App.navToken++;
+    $$('#nav button').forEach(function (b) {
+      if (b.getAttribute('data-view') === view) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    $('#topbarTitle').textContent = VIEWS[view].label;
+    toggleNav(false);
+    window.scrollTo(0, 0);
+    RENDER[view](App.navToken, opts || {});
+  }
+  function isCurrent(token) { return token === App.navToken; }
+  function setView(html) { $('#view').innerHTML = html; }
+
+  // Delegated "retry" buttons inside error cards.
+  document.addEventListener('click', function (e) {
+    var r = e.target.closest('[data-action="retry"]');
+    if (r) navigate(r.getAttribute('data-view'));
+  });
+
+  /* ============================ Sidebar footer ============================ */
+  function renderSidebarFoot(weekly) {
+    if (!weekly) return;
+    var dots = '';
+    var n = Math.max(weekly.target, weekly.publishedEpisodes);
+    for (var i = 0; i < Math.min(n, 14); i++) dots += '<i class="' + (i < weekly.publishedEpisodes ? 'on' : '') + '"></i>';
+    $('#sidebarFoot').innerHTML = '<div class="foot-label">This week</div><div class="week-dots">' + dots + '</div>' +
+      '<div class="foot-text">' + weekly.publishedEpisodes + ' of ' + weekly.target + ' episodes published</div>';
+  }
+
+  /* =============================================================================
+   * VIEW: OVERVIEW
+   * ===========================================================================*/
+  function renderOverview(token) {
+    setView(pageHead('Overview', 'Production and publishing at a glance') + skeleton(6));
+    api('getDashboardSummary').then(function (s) {
+      if (!isCurrent(token)) return;
+      App.cache.summary = s;
+      renderSidebarFoot(s.weekly);
+      var c = s.cards;
+      var stat = function (ic, value, label, accent) {
+        return '<div class="stat' + (accent ? ' accent' : '') + '"><div class="stat-icon">' + icon(ic, 18) + '</div>' +
+          '<div class="stat-value">' + fmtNum(value) + '</div><div class="stat-label">' + esc(label) + '</div></div>';
+      };
+      var html = pageHead('Overview', 'Production and publishing at a glance · updated ' + timePart(s.generatedAt) + ' WIB',
+        '<button type="button" class="btn btn-soft" data-act="refresh">' + icon('refresh', 16) + ' Refresh</button>' +
+        '<button type="button" class="btn btn-primary" data-act="new-episode">' + icon('plus', 16) + ' New episode</button>');
+
+      html += '<section class="stats" aria-label="Summary">' +
+        stat('film', c.totalEpisodes, 'Total episodes') +
+        stat('clipboard', c.inProduction, 'In production') +
+        stat('star', c.readyToPublish, 'Ready to publish', true) +
+        stat('check', c.published, 'Published episodes') +
+        stat('calendar', c.upcomingSchedules, 'Upcoming schedules', true) +
+        stat('layers', c.platformsEnabled, 'Active platforms') + '</section>';
+
+      // Pipeline + weekly feature card
+      var pipeMain = s.pipeline.filter(function (p) { return App.boot.statusGroups.PIPELINE.indexOf(p.status) !== -1; });
+      var pipeSide = s.pipeline.filter(function (p) { return App.boot.statusGroups.SIDE.indexOf(p.status) !== -1; });
+      var w = s.weekly;
+      var weekPct = w.target ? Math.min(100, Math.round(w.publishedEpisodes / w.target * 100)) : 0;
+      var next = s.upcoming[0];
+      html += '<div class="grid grid-main-side">' +
+        '<section class="card"><div class="section-title">Production pipeline <small>episodes per status</small></div>' +
+        '<div class="pipeline">' + pipeMain.map(function (p) {
+          return '<div class="stage' + (p.count ? ' has' : '') + (p.status === 'PUBLISHED' ? ' final' : '') + '"><div class="stage-count">' + p.count +
+            '</div><div class="stage-name">' + esc(p.status) + '</div></div>';
+        }).join('') + '</div>' +
+        '<div class="pipeline-side">' + pipeSide.map(function (p) { return badge(p.status).replace('</span>', ' · ' + p.count + '</span>'); }).join('') + '</div></section>' +
+        '<section class="card dark"><div class="section-title">This week <small class="muted">' + esc(fmtDate(w.weekStart)) + ' – ' + esc(fmtDate(w.weekEnd)) + '</small></div>' +
+        '<div class="feature-row"><span class="feature-big">' + w.publishedEpisodes + '</span><span class="muted">of ' + w.target + ' episodes published</span></div>' +
+        progress(weekPct) +
+        '<div class="small muted" style="margin-top:8px">' + w.publishedPosts + ' platform post(s) recorded this week</div>' +
+        '<div class="next-pub"><div class="label" style="color:rgba(255,255,255,.7)">Next publication</div>' +
+        (next ? '<div class="strong" style="margin-top:4px">#' + esc(next.episode_number) + ' ' + esc(next.episode_title) + '</div>' +
+          '<div class="small muted">' + esc(platformLabel(next.platform)) + ' · ' + esc(fmtDateTime(next.scheduled_at)) + '</div>'
+          : '<div class="small muted" style="margin-top:4px">Nothing scheduled yet.</div>') +
+        '</div></section></div>';
+
+      // 7-day calendar strip
+      html += '<section class="card" style="margin-bottom:20px"><div class="section-title">Next 7 days <button type="button" class="btn btn-ghost btn-sm" data-act="calendar">Full calendar ' + icon('chevR', 14) + '</button></div>' +
+        '<div class="week-strip">' + s.calendar.map(function (d, i) {
+          var dt = keyToUTC(d.date);
+          return '<div class="day' + (i === 0 ? ' today' : '') + '"><div class="day-head"><span class="day-name">' + (i === 0 ? 'Today' : DOW[dt.getUTCDay()]) +
+            '</span><span class="day-num">' + dt.getUTCDate() + '</span></div>' +
+            (d.items.length ? d.items.map(function (it) {
+              return '<div class="day-item" title="' + esc(platformLabel(it.platform) + ' · ' + it.episode_title) + '">' + PLATFORM_SHORT[it.platform] + ' · ' + esc(it.episode_title) + '</div>';
+            }).join('') : '<div class="small muted">—</div>') + '</div>';
+        }).join('') + '</div></section>';
+
+      // Upcoming + platform overview
+      html += '<div class="grid grid-2">' +
+        '<section class="card"><div class="section-title">Upcoming publications <small>' + c.upcomingSchedules + ' total</small></div>' +
+        (s.upcoming.length ? '<ul class="list">' + s.upcoming.map(function (u) {
+          var dt = keyToUTC(datePart(u.scheduled_at));
+          return '<li><div class="date-box"><b>' + dt.getUTCDate() + '</b><span>' + MONTHS[dt.getUTCMonth()] + '</span></div>' +
+            '<div class="grow"><div class="line1">#' + esc(u.episode_number) + ' ' + esc(u.episode_title) + '</div>' +
+            '<div class="line2">' + esc(platformLabel(u.platform)) + ' · ' + esc(timePart(u.scheduled_at)) + ' WIB</div></div>' + badge(u.status) + '</li>';
+        }).join('') + '</ul>' : empty('calendar', 'No upcoming publications', 'Schedule a platform record on the Publishing page to see it here.', '', true)) + '</section>' +
+        '<section class="card"><div class="section-title">Platform overview</div>' +
+        '<div class="table-wrap"><table class="table"><thead><tr><th>Platform</th><th class="right">Draft</th><th class="right">Ready</th><th class="right">Sched.</th><th class="right">Live</th></tr></thead><tbody>' +
+        s.platformOverview.map(function (p) {
+          return '<tr><td class="strong"><span class="platform-tag">' + PLATFORM_SHORT[p.platform] + '</span> ' + esc(p.label) + '</td>' +
+            '<td class="right">' + p.DRAFT + '</td><td class="right">' + p.READY + '</td><td class="right">' + p.SCHEDULED + '</td><td class="right strong">' + p.PUBLISHED + '</td></tr>';
+        }).join('') + '</tbody></table></div></section></div>';
+
+      // Activity + performance + quick actions
+      var perf = s.performance;
+      html += '<div class="grid grid-3">' +
+        '<section class="card"><div class="section-title">Recent activity</div>' +
+        (s.recentActivity.length ? '<ul class="list">' + s.recentActivity.map(function (a) {
+          return '<li><span class="act-dot ' + esc(a.result) + '"></span><div class="grow"><div class="line1" style="font-weight:600;white-space:normal">' +
+            esc(a.description || a.action) + '</div><div class="line2">' + esc(a.action) + ' · ' + esc(fmtAgo(a.timestamp)) + '</div></div></li>';
+        }).join('') + '</ul>' : empty('refresh', 'No activity yet', '', '', true)) + '</section>' +
+        '<section class="card"><div class="section-title">Performance summary</div>' +
+        (perf.hasData
+          ? '<dl class="kv"><dt>Views</dt><dd class="strong">' + fmtNum(perf.views.sum) + '</dd><dt>Likes</dt><dd>' + fmtNum(perf.likes.sum) + '</dd>' +
+            '<dt>Engagement</dt><dd>' + (perf.engagementRate === null ? '<span class="muted">Not enough data</span>' : perf.engagementRate + '%') + '</dd>' +
+            '<dt>Top episode</dt><dd>' + (perf.topEpisode ? '#' + esc(perf.topEpisode.episode_number) + ' ' + esc(perf.topEpisode.title) : '—') + '</dd>' +
+            '<dt>Last recorded</dt><dd>' + esc(fmtDateTime(perf.lastRecordedAt)) + '</dd></dl>'
+          : empty('chart', 'No analytics yet', 'Metrics appear here once they are recorded in the ANALYTICS sheet.', '', true)) + '</section>' +
+        '<section class="card"><div class="section-title">Quick actions</div><div class="quick">' +
+        '<button type="button" class="btn btn-primary" data-act="new-episode">' + icon('plus', 16) + ' Episode</button>' +
+        '<button type="button" class="btn btn-secondary" data-act="new-publication">' + icon('send', 16) + ' Record</button>' +
+        '<button type="button" class="btn btn-soft" data-nav="production">' + icon('clipboard', 16) + ' Checklist</button>' +
+        '<button type="button" class="btn btn-soft" data-nav="analytics">' + icon('chart', 16) + ' Analytics</button>' +
+        (App.boot.driveRootUrl ? '<a class="btn btn-soft" style="grid-column:1/-1" href="' + esc(App.boot.driveRootUrl) + '" target="_blank" rel="noopener noreferrer">' + icon('folder', 16) + ' Open Drive folder</a>' : '') +
+        '</div></section></div>';
+
+      setView(html);
+      bindOverview();
+    }).catch(function (err) { if (isCurrent(token)) setView(pageHead('Overview') + errorCard(err.message, 'overview')); });
+  }
+  function bindOverview() {
+    var v = $('#view');
+    $$('[data-act="refresh"]', v).forEach(function (b) { b.addEventListener('click', function () { navigate('overview'); }); });
+    $$('[data-act="new-episode"]', v).forEach(function (b) { b.addEventListener('click', function () { openEpisodeForm(null, function () { navigate('overview'); }); }); });
+    $$('[data-act="new-publication"]', v).forEach(function (b) { b.addEventListener('click', function () { openPublicationForm(null, null, function () { navigate('overview'); }); }); });
+    $$('[data-act="calendar"]', v).forEach(function (b) { b.addEventListener('click', function () { navigate('publishing', { tab: 'calendar' }); }); });
+    $$('[data-nav]', v).forEach(function (b) { b.addEventListener('click', function () { navigate(b.getAttribute('data-nav')); }); });
+  }
+
+  /* =============================================================================
+   * VIEW: EPISODES
+   * ===========================================================================*/
+  var episodeFilter = { q: '', status: '', category: '' };
+
+  function renderEpisodes(token) {
+    setView(pageHead('Episodes', 'Create, edit and track every SciPlora episode') + skeleton(0));
+    api('getEpisodes').then(function (d) {
+      if (!isCurrent(token)) return;
+      App.cache.episodes = d.episodes;
+      var cats = uniqueSorted(d.episodes.map(function (e) { return e.category; }));
+      var statuses = App.boot.enums.EPISODE_STATUS;
+      var html = pageHead('Episodes', d.episodes.length + ' episode(s) in the database',
+        '<button type="button" class="btn btn-primary" id="newEpisodeBtn">' + icon('plus', 16) + ' New episode</button>');
+      html += '<section class="card"><div class="toolbar" style="margin-bottom:16px">' +
+        '<div class="search">' + icon('search', 16) + '<label class="sr-only" for="epSearch">Search episodes</label>' +
+        '<input class="input" id="epSearch" type="search" placeholder="Search title, topic, hook…" value="' + esc(episodeFilter.q) + '"></div>' +
+        '<label class="sr-only" for="epStatus">Filter by status</label><select class="select" id="epStatus"><option value="">All statuses</option>' +
+        statuses.map(function (s) { return '<option' + (episodeFilter.status === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>' +
+        '<label class="sr-only" for="epCategory">Filter by category</label><select class="select" id="epCategory"><option value="">All categories</option>' +
+        cats.map(function (c) { return '<option' + (episodeFilter.category === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
+        '</div><div id="epTable"></div></section>';
+      setView(html);
+      $('#newEpisodeBtn').addEventListener('click', function () { openEpisodeForm(null, function () { navigate('episodes'); }); });
+      $('#epSearch').addEventListener('input', function (e) { episodeFilter.q = e.target.value; drawEpisodeTable(); });
+      $('#epStatus').addEventListener('change', function (e) { episodeFilter.status = e.target.value; drawEpisodeTable(); });
+      $('#epCategory').addEventListener('change', function (e) { episodeFilter.category = e.target.value; drawEpisodeTable(); });
+      drawEpisodeTable();
+    }).catch(function (err) { if (isCurrent(token)) setView(pageHead('Episodes') + errorCard(err.message, 'episodes')); });
+  }
+
+  function uniqueSorted(list) {
+    var seen = {};
+    return list.filter(function (x) { if (!x || seen[x]) return false; seen[x] = true; return true; }).sort();
+  }
+
+  function filteredEpisodes() {
+    var q = episodeFilter.q.trim().toLowerCase();
+    return (App.cache.episodes || []).filter(function (e) {
+      if (episodeFilter.status && e.status !== episodeFilter.status) return false;
+      if (episodeFilter.category && e.category !== episodeFilter.category) return false;
+      if (!q) return true;
+      return [e.title, e.topic, e.hook, e.category, e.description, '#' + e.episode_number, e.episode_id]
+        .join(' ').toLowerCase().indexOf(q) !== -1;
+    });
+  }
+
+  function drawEpisodeTable() {
+    var list = filteredEpisodes();
+    var box = $('#epTable');
+    if (!box) return;
+    if (!App.cache.episodes.length) {
+      box.innerHTML = empty('film', 'No episodes yet', 'Create the first SciPlora episode to start tracking production and publishing.',
+        '<button type="button" class="btn btn-primary" data-act="first-episode">' + icon('plus', 16) + ' Create episode</button>');
+      box.querySelector('[data-act="first-episode"]').addEventListener('click', function () { openEpisodeForm(null, function () { navigate('episodes'); }); });
+      return;
+    }
+    if (!list.length) {
+      box.innerHTML = empty('search', 'No matching episodes', 'Try a different search term or clear the filters.',
+        '<button type="button" class="btn btn-soft" data-act="clear">Clear filters</button>');
+      box.querySelector('[data-act="clear"]').addEventListener('click', function () {
+        episodeFilter = { q: '', status: '', category: '' };
+        $('#epSearch').value = ''; $('#epStatus').value = ''; $('#epCategory').value = '';
+        drawEpisodeTable();
+      });
+      return;
+    }
+    box.innerHTML = '<div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>#</th><th>Episode</th><th>Status</th><th>Production</th><th>Publishing</th><th>Updated</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>' +
+      list.map(function (e) {
+        return '<tr class="clickable" data-id="' + esc(e.episode_id) + '">' +
+          '<td class="num" data-label="No.">#' + esc(e.episode_number) + '</td>' +
+          '<td class="title-cell" data-label="Episode">' + esc(e.title) + '<span class="sub">' + esc([e.category, e.topic].filter(Boolean).join(' · ') || '—') + '</span></td>' +
+          '<td data-label="Status">' + badge(e.status) + '</td>' +
+          '<td data-label="Production">' + progress(e.production.completion) + '</td>' +
+          '<td data-label="Publishing">' + platformDots(e.publishing.platforms) + '</td>' +
+          '<td data-label="Updated" class="small muted nowrap">' + esc(fmtAgo(e.updated_at)) + '</td>' +
+          '<td class="actions"><button type="button" class="btn btn-ghost btn-sm" data-edit="' + esc(e.episode_id) + '">' + icon('edit', 15) + ' Edit</button></td></tr>';
+      }).join('') + '</tbody></table></div><div class="small muted" style="margin-top:10px">Showing ' + list.length + ' of ' + App.cache.episodes.length + '</div>';
+    $$('tr[data-id]', box).forEach(function (tr) {
+      tr.addEventListener('click', function (ev) {
+        var edit = ev.target.closest('[data-edit]');
+        var id = tr.getAttribute('data-id');
+        if (edit) {
+          var ep = App.cache.episodes.filter(function (x) { return x.episode_id === id; })[0];
+          openEpisodeForm(ep, function () { navigate('episodes'); });
+        } else {
+          openEpisodeDetail(id);
+        }
+      });
+    });
+  }
+
+  /** Create (ep = null) or edit an episode. onSaved(record) runs after success. */
+  function openEpisodeForm(ep, onSaved) {
+    var isEdit = !!ep;
+    var e = ep || {};
+    var cats = uniqueSorted((App.cache.episodes || []).map(function (x) { return x.category; }));
+    var body = '<form id="episodeForm" novalidate><div class="form-error" role="alert"></div><div class="form-grid">' +
+      field({ name: 'title', label: 'Title', value: e.title, required: true, maxlength: 150, full: true, placeholder: 'Kenapa langit berwarna biru?' }) +
+      field({ name: 'episode_number', label: 'Episode number', type: 'number', value: e.episode_number, min: 1, max: 9999, step: 1, hint: isEdit ? '' : 'Leave empty to use the next number.' }) +
+      field({ name: 'status', label: 'Status', type: 'select', value: e.status || 'IDEA', options: App.boot.enums.EPISODE_STATUS }) +
+      field({ name: 'category', label: 'Category', value: e.category, maxlength: 80, list: 'catList', placeholder: 'Alam, Tubuh, Hewan…' }) +
+      field({ name: 'topic', label: 'Topic', value: e.topic, maxlength: 120 }) +
+      field({ name: 'hook', label: 'Hook', type: 'textarea', value: e.hook, maxlength: 300, full: true, hint: 'The first seconds: the question Phoebe asks.' }) +
+      field({ name: 'description', label: 'Description', type: 'textarea', value: e.description, maxlength: 5000, full: true }) +
+      field({ name: 'story_summary', label: 'Story summary', type: 'textarea', value: e.story_summary, maxlength: 5000, full: true }) +
+      '</div><datalist id="catList">' + cats.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist></form>';
+    var m = openModal({
+      title: isEdit ? 'Edit episode #' + e.episode_number : 'New episode',
+      body: body,
+      footer: '<button type="button" class="btn btn-soft" data-close>Cancel</button><button type="button" class="btn btn-primary" data-save>' + (isEdit ? 'Save changes' : 'Create episode') + '</button>'
+    });
+    var form = m.root.querySelector('#episodeForm');
+    var save = m.root.querySelector('[data-save]');
+    var submit = function () {
+      clearErrors(form);
+      var v = formValues(form);
+      var ok = true;
+      if (!v.title.trim()) { fieldError(form, 'title', 'Title is required.'); ok = false; }
+      if (v.episode_number !== '' && (!/^\d+$/.test(v.episode_number) || +v.episode_number < 1 || +v.episode_number > 9999)) {
+        fieldError(form, 'episode_number', 'Use a whole number from 1 to 9999.'); ok = false;
+      }
+      if (isEdit && v.episode_number === '') { fieldError(form, 'episode_number', 'Episode number is required.'); ok = false; }
+      if (!ok) return;
+      if (v.episode_number !== '') v.episode_number = Number(v.episode_number);
+      else delete v.episode_number;
+      setBusy(save, true);
+      (isEdit ? api('updateEpisode', e.episode_id, v) : api('createEpisode', v)).then(function (rec) {
+        m.close();
+        toast(isEdit ? 'Episode saved.' : 'Episode #' + rec.episode_number + ' created.', 'success');
+        if (onSaved) onSaved(rec);
+      }).catch(function (err) {
+        setBusy(save, false);
+        formError(form, err.message);
+      });
+    };
+    save.addEventListener('click', submit);
+    form.addEventListener('submit', function (ev) { ev.preventDefault(); submit(); });
+  }
+
+  /** Read-only episode detail with actions. */
+  function openEpisodeDetail(id) {
+    var m = openModal({ title: 'Episode', body: '<div class="skeleton sk-line"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line" style="width:60%"></div>' });
+    api('getEpisodeById', id).then(function (e) {
+      var titleEl = m.root.querySelector('.modal-head h2');
+      titleEl.textContent = '#' + e.episode_number + ' ' + e.title;
+      var pubs = e.publications;
+      var canApprove = e.status === 'IDEA' || e.status === 'ON HOLD';
+      var missingPlatforms = App.boot.platformsEnabled.filter(function (p) { return !e.publishing.platforms[p]; });
+      var body = '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px">' + badge(e.status) +
+        '<span class="small muted">' + esc(e.episode_id) + ' · created ' + esc(fmtDate(e.created_at)) + '</span></div>' +
+        '<dl class="kv">' +
+        '<dt>Category</dt><dd>' + esc(e.category || '—') + '</dd>' +
+        '<dt>Topic</dt><dd>' + esc(e.topic || '—') + '</dd>' +
+        '<dt>Hook</dt><dd>' + esc(e.hook || '—') + '</dd>' +
+        '<dt>Description</dt><dd>' + esc(e.description || '—') + '</dd>' +
+        '<dt>Story summary</dt><dd>' + esc(e.story_summary || '—') + '</dd>' +
+        '<dt>Production</dt><dd>' + progress(e.production.completion) + '</dd>' +
+        '<dt>Assets</dt><dd>' + e.assets.length + ' recorded</dd>' +
+        '<dt>Drive folder</dt><dd class="inline-actions">' + (e.driveFolderUrl ? '<a href="' + esc(e.driveFolderUrl) + '" target="_blank" rel="noopener noreferrer">Open folder ' + icon('external', 13) + '</a>' : '<span class="muted">Not created yet — approving creates it.</span>') +
+          (e.status !== 'REJECTED' ? '<button type="button" class="btn btn-ghost btn-sm" data-folder>' + icon('folder', 14) + (e.driveFolderUrl ? ' Repair folder' : ' Create Drive folder') + '</button>' : '') + '</dd>' +
+        '</dl><div class="section-title" style="margin-top:20px">Publishing</div>' +
+        (pubs.length ? '<ul class="list">' + pubs.map(function (p) {
+          return '<li class="clickable" data-wf="' + esc(p.publication_id) + '" tabindex="0" title="Open the publishing workflow"><span class="platform-tag">' + PLATFORM_SHORT[p.platform] + '</span><div class="grow"><div class="line1">' + esc(platformLabel(p.platform)) + '</div>' +
+            '<div class="line2">' + (p.status === 'PUBLISHED' ? 'Published ' + esc(fmtDateTime(p.published_at)) : (p.scheduled_at ? 'Scheduled ' + esc(fmtDateTime(p.scheduled_at)) : 'Not scheduled')) + '</div></div>' +
+            (p.post_url ? '<a class="btn btn-ghost btn-sm" href="' + esc(p.post_url) + '" target="_blank" rel="noopener noreferrer">' + icon('external', 14) + '</a>' : '') + badge(p.status) + '</li>';
+        }).join('') + '</ul>' : '<p class="muted small">No platform records yet.</p>') +
+        captionSection(e);
+      m.root.querySelector('.modal-body').innerHTML = body;
+      var foot = document.createElement('div');
+      foot.className = 'modal-foot';
+      foot.innerHTML = '<button type="button" class="btn btn-danger spacer" data-del>' + icon('trash', 15) + ' Delete</button>' +
+        (missingPlatforms.length ? '<button type="button" class="btn btn-soft" data-pubs>' + icon('send', 15) + ' Add platform records</button>' : '') +
+        (e.status !== 'REJECTED' ? '<button type="button" class="btn btn-soft" data-plan>' + icon('calendar', 15) + ' Plan schedule</button>' : '') +
+        '<button type="button" class="btn btn-soft" data-epan>' + icon('chart', 15) + ' Analytics</button>' +
+        '<button type="button" class="btn btn-soft" data-ready>' + icon('shield', 15) + ' Check readiness</button>' +
+        (canApprove ? '<button type="button" class="btn btn-secondary" data-approve>' + icon('check', 15) + ' Approve</button>' : '') +
+        '<button type="button" class="btn btn-primary" data-edit>' + icon('edit', 15) + ' Edit</button>';
+      m.root.querySelector('.modal').appendChild(foot);
+
+      foot.querySelector('[data-edit]').addEventListener('click', function () {
+        m.close();
+        openEpisodeForm(e, function () { navigate(App.view); });
+      });
+      var ap = foot.querySelector('[data-approve]');
+      if (ap) ap.addEventListener('click', function () {
+        setBusy(ap, true);
+        apiFull('approveEpisode', e.episode_id).then(function (res) {
+          m.close(); toast(res.message, 'success'); navigate(App.view);
+        }).catch(function (err) { setBusy(ap, false); toast(err.message, 'error'); });
+      });
+      var reopen = function () { m.close(); openEpisodeDetail(e.episode_id); };
+      var fb = m.root.querySelector('[data-folder]');
+      if (fb) fb.addEventListener('click', function () {
+        setBusy(fb, true);
+        apiFull('createEpisodeFolder', e.episode_id).then(function (res) {
+          toast(res.message, 'success'); reopen();
+        }).catch(function (err) { setBusy(fb, false); toast(err.message, 'error'); });
+      });
+      bindCaptionSection(m.root, e, reopen);
+      foot.querySelector('[data-ready]').addEventListener('click', function () {
+        openReadiness(e.episode_id);
+      });
+      foot.querySelector('[data-epan]').addEventListener('click', function () { m.close(); openEpisodeAnalytics(e.episode_id, function () { navigate(App.view); }); });
+      var plan = foot.querySelector('[data-plan]');
+      if (plan) plan.addEventListener('click', function () { m.close(); openSchedulePlanner(e.episode_id, function () { navigate(App.view); }); });
+      $$('[data-wf]', m.root).forEach(function (li) {
+        var open = function (ev) {
+          if (ev.target.closest('a')) return;
+          m.close(); openWorkflow(li.getAttribute('data-wf'), function () { navigate(App.view); });
+        };
+        li.addEventListener('click', open);
+        li.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') open(ev); });
+      });
+      var pb = foot.querySelector('[data-pubs]');
+      if (pb) pb.addEventListener('click', function () {
+        setBusy(pb, true);
+        api('createPublicationsForEpisode', e.episode_id).then(function (created) {
+          m.close(); toast(created.length + ' platform record(s) created as DRAFT.', 'success'); navigate(App.view);
+        }).catch(function (err) { setBusy(pb, false); toast(err.message, 'error'); });
+      });
+      foot.querySelector('[data-del]').addEventListener('click', function () {
+        confirmDialog({
+          title: 'Delete episode?', danger: true, confirmLabel: 'Delete episode',
+          message: 'Delete episode #' + e.episode_number + ' "' + e.title + '"?',
+          detail: 'Its production checklist, unpublished platform records, captions and schedule entries are deleted too. This cannot be undone from the dashboard (Google Sheets version history can still restore it). Published or analysed episodes cannot be deleted.'
+        }).then(function (yes) {
+          if (!yes) return;
+          api('deleteEpisode', e.episode_id).then(function () {
+            m.close(); toast('Episode deleted.', 'success'); navigate(App.view);
+          }).catch(function (err) { toast(err.message, 'error'); });
+        });
+      });
+    }).catch(function (err) {
+      m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>';
+    });
+  }
+
+  /* ---------- Phase 2: caption drafts in the episode detail ---------- */
+  function captionText(c) {
+    return [c.title, c.description, c.cta, c.hashtags].filter(Boolean).join('\n\n');
+  }
+  function captionSection(e) {
+    var enabled = App.boot.platformsEnabled;
+    var byP = {};
+    e.captions.forEach(function (c) { byP[c.platform] = c; });
+    var missing = enabled.filter(function (p) { return !byP[p]; });
+    var canGen = e.status !== 'REJECTED';
+    var btn = !canGen ? '' : (missing.length
+      ? '<button type="button" class="btn btn-soft btn-sm" data-gen="missing">' + icon('sparkle', 14) + (e.captions.length ? ' Generate missing (' + missing.length + ')' : ' Generate captions') + '</button>'
+      : '<button type="button" class="btn btn-ghost btn-sm" data-gen="all">' + icon('refresh', 14) + ' Regenerate all</button>');
+    var list = e.captions.length ? '<ul class="list">' + App.boot.enums.PLATFORM.filter(function (p) { return byP[p]; }).map(function (p) {
+      var c = byP[p], lim = App.boot.captionLimits[p], len = captionText(c).length;
+      return '<li><span class="platform-tag">' + PLATFORM_SHORT[p] + '</span><div class="grow"><div class="line1">' + esc(c.title || '(no title)') + '</div>' +
+        '<div class="line2">' + len + ' / ' + lim.text + ' characters · ' + (c.hashtags ? c.hashtags.split(' ').length : 0) + ' hashtag(s) · edited ' + esc(fmtAgo(c.updated_at)) + '</div></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-cap="' + esc(c.caption_id) + '">' + icon('edit', 14) + ' Edit</button></li>';
+    }).join('') + '</ul>' : '<p class="muted small">No caption drafts yet. Drafts are written from the episode title, topic, hook and description using SciPlora templates (no AI service).</p>';
+    return '<div class="section-head" style="margin-top:20px"><div class="section-title mb-0">Caption drafts</div>' + btn + '</div>' + list;
+  }
+  function bindCaptionSection(root, e, reopen) {
+    var gen = root.querySelector('[data-gen]');
+    if (gen) gen.addEventListener('click', function () {
+      var all = gen.getAttribute('data-gen') === 'all';
+      var go = function () {
+        setBusy(gen, true);
+        apiFull('generateCaptions', e.episode_id, { overwrite: all }).then(function (res) {
+          toast('Captions: ' + res.message, 'success'); reopen();
+        }).catch(function (err) { setBusy(gen, false); toast(err.message, 'error'); });
+      };
+      if (!all) return go();
+      confirmDialog({
+        title: 'Regenerate all caption drafts?', confirmLabel: 'Regenerate',
+        message: 'Every draft of #' + e.episode_number + ' is rewritten from the templates.',
+        detail: 'Your edits to these drafts are replaced. Captions already copied into platform records are not changed.'
+      }).then(function (yes) { if (yes) go(); });
+    });
+    $$('[data-cap]', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var c = e.captions.filter(function (x) { return x.caption_id === b.getAttribute('data-cap'); })[0];
+        if (c) openCaptionForm(c, e, reopen);
+      });
+    });
+  }
+
+  /** Edit one caption draft with live length checks against the platform limits. */
+  function openCaptionForm(c, e, onSaved) {
+    var lim = App.boot.captionLimits[c.platform];
+    var body = '<form id="capForm" novalidate><div class="form-error" role="alert"></div><div class="form-grid">' +
+      field({ name: 'title', label: 'Title / first line', value: c.title, maxlength: lim.title, required: true, full: true, hint: 'Up to ' + lim.title + ' characters.' }) +
+      field({ name: 'description', label: 'Description', type: 'textarea', value: c.description, full: true }) +
+      field({ name: 'cta', label: 'Call to action', type: 'textarea', value: c.cta, maxlength: 300, full: true }) +
+      field({ name: 'hashtags', label: 'Hashtags', value: c.hashtags, full: true, hint: 'Up to ' + lim.hashtags + ' hashtags for ' + platformLabel(c.platform) + ', separated by spaces.' }) +
+      '<div class="full small" id="capCount" aria-live="polite"></div>' +
+      '<div class="full"><div class="label" style="margin-bottom:6px">Preview</div><div class="caption-draft" id="capPreview"></div></div>' +
+      '</div></form>';
+    var m = openModal({
+      title: platformLabel(c.platform) + ' caption · #' + e.episode_number, body: body, size: 'lg',
+      footer: '<button type="button" class="btn btn-ghost spacer" data-copy>' + icon('clipboard', 15) + ' Copy text</button>' +
+        '<button type="button" class="btn btn-soft" data-close>Cancel</button><button type="button" class="btn btn-primary" data-save>Save draft</button>'
+    });
+    var form = m.root.querySelector('#capForm'), save = m.root.querySelector('[data-save]');
+    var counter = m.root.querySelector('#capCount'), preview = m.root.querySelector('#capPreview');
+    var current = function () { var v = formValues(form); v.hashtags = (v.hashtags || '').trim().split(/\s+/).filter(Boolean).join(' '); return v; };
+    var check = function () {
+      var v = current(), total = captionText(v).length, tags = v.hashtags ? v.hashtags.split(' ').length : 0;
+      var over = total > lim.text || tags > lim.hashtags;
+      counter.textContent = total + ' / ' + lim.text + ' characters · ' + tags + ' / ' + lim.hashtags + ' hashtags';
+      counter.className = 'full small ' + (over ? 'text-danger' : 'muted');
+      preview.textContent = captionText(v);
+      return !over;
+    };
+    $$('input, textarea', form).forEach(function (el) { el.addEventListener('input', check); });
+    check();
+    m.root.querySelector('[data-copy]').addEventListener('click', function () {
+      var text = captionText(current());
+      var done = function () { toast('Caption copied.', 'success'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { toast('Copy is blocked here; select the preview text instead.', 'error'); });
+      else toast('Copy is not available here; select the preview text instead.', 'error');
+    });
+    var submit = function () {
+      clearErrors(form);
+      var v = current();
+      if (!v.title.trim()) return fieldError(form, 'title', 'Title is required.');
+      var bad = v.hashtags ? v.hashtags.split(' ').filter(function (t) { return !/^#[^\s#]+$/.test(t); }) : [];
+      if (bad.length) return fieldError(form, 'hashtags', 'Each hashtag must start with # (problem: ' + bad.slice(0, 3).join(' ') + ').');
+      if (!check()) return formError(form, 'The caption is over the ' + platformLabel(c.platform) + ' limit. Shorten it first.');
+      setBusy(save, true);
+      api('updateCaption', c.caption_id, v).then(function () {
+        m.close(); toast('Caption saved.', 'success'); if (onSaved) onSaved();
+      }).catch(function (err) { setBusy(save, false); formError(form, err.message); });
+    };
+    save.addEventListener('click', submit);
+    form.addEventListener('submit', function (ev) { ev.preventDefault(); submit(); });
+  }
+
+  /* ---------- Phase 2: readiness report (AUTO-05) ---------- */
+  function checkList(issues, warnings) {
+    if (!issues.length && !warnings.length) return '<p class="small ok-text mb-0">' + icon('check', 13) + ' No problems found.</p>';
+    return '<ul class="check-list">' + issues.map(function (x) { return '<li class="issue">' + esc(x) + '</li>'; }).join('') +
+      warnings.map(function (x) { return '<li class="warn">' + esc(x) + '</li>'; }).join('') + '</ul>';
+  }
+  function readinessHtml(d) {
+    if (!d.episodes.length) return empty('shield', 'Nothing to check', 'No episode is READY TO PUBLISH or scheduled in the next 7 days.', '', true);
+    return '<p class="small muted mt-0">' + esc(d.readyCount) + ' ready · ' + esc(d.blockedCount) + ' blocked · checked ' + esc(fmtDateTime(d.checkedAt)) +
+      '. <span class="issue-dot"></span> blocks publishing, <span class="warn-dot"></span> worth a look.</p>' +
+      d.episodes.map(function (r) {
+        return '<section class="ready-card ' + (r.ready ? 'is-ready' : 'is-blocked') + '"><div class="ready-head"><div><strong>#' + esc(r.episode_number) + ' ' + esc(r.title) + '</strong>' +
+          '<div class="small muted">' + esc(r.status) + ' · production ' + esc(r.completion) + '%' +
+          (r.driveFolderUrl ? ' · <a href="' + esc(r.driveFolderUrl) + '" target="_blank" rel="noopener noreferrer">Drive folder ' + icon('external', 12) + '</a>' : '') + '</div></div>' +
+          '<span class="badge ' + (r.ready ? 'b-success' : 'b-danger') + '">' + (r.ready ? 'READY' : 'BLOCKED') + '</span></div>' +
+          '<div class="label">Drive &amp; production</div>' + checkList(r.issues, r.warnings) +
+          r.platforms.map(function (p) {
+            return '<div class="ready-platform"><div class="label"><span class="platform-tag">' + PLATFORM_SHORT[p.platform] + '</span> ' + esc(p.label) + (p.status ? ' · ' + esc(p.status) : '') +
+              (p.scheduled_at ? ' · ' + esc(fmtDateTime(p.scheduled_at)) : '') + '</div>' +
+              (p.status === 'PUBLISHED' || p.status === 'CANCELLED' ? '<p class="small muted mb-0">' + (p.status === 'PUBLISHED' ? 'Already published.' : 'Cancelled — not checked.') + '</p>' : checkList(p.issues, p.warnings)) + '</div>';
+          }).join('') + '</section>';
+      }).join('');
+  }
+  function openReadiness(episodeId) {
+    var m = openModal({ title: episodeId ? 'Ready to publish?' : 'Readiness check (next 7 days)', size: 'lg', body: skeleton(0) });
+    (episodeId ? api('validateReadyToPublish', episodeId) : api('validateReadyToPublish')).then(function (d) {
+      m.root.querySelector('.modal-body').innerHTML = readinessHtml(d) +
+        '<p class="small muted">Drive links are opened to confirm the file exists. Other links are checked for format only.</p>';
+    }).catch(function (err) { m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>'; });
+  }
+
+  /* =============================================================================
+   * VIEW: PRODUCTION
+   * ===========================================================================*/
+  var prodFilter = { status: '', q: '', hideDone: true };
+
+  function renderProduction(token) {
+    setView(pageHead('Production', 'Checklist and progress for every episode') + skeleton(0));
+    api('getProductionData').then(function (d) {
+      if (!isCurrent(token)) return;
+      App.cache.production = d;
+      var counts = d.statusCounts;
+      var html = pageHead('Production', 'Tap a step to move it Pending → In progress → Done. Progress = steps done ÷ 7.');
+      html += '<section class="card" style="margin-bottom:20px"><div class="section-title">Status overview <small>filter by status</small></div><div class="chips" id="prodChips">' +
+        '<button type="button" class="chip" data-status="" aria-pressed="' + (prodFilter.status === '' ? 'true' : 'false') + '">All <span class="count">' + d.items.length + '</span></button>' +
+        App.boot.enums.EPISODE_STATUS.map(function (s) {
+          return '<button type="button" class="chip" data-status="' + esc(s) + '" aria-pressed="' + (prodFilter.status === s ? 'true' : 'false') + '">' + esc(s) + ' <span class="count">' + (counts[s] || 0) + '</span></button>';
+        }).join('') + '</div></section>';
+      html += '<div class="toolbar" style="margin-bottom:16px"><div class="search">' + icon('search', 16) +
+        '<label class="sr-only" for="prodSearch">Search</label><input class="input" id="prodSearch" type="search" placeholder="Search episodes…" value="' + esc(prodFilter.q) + '"></div>' +
+        '<label class="chip"><input type="checkbox" id="prodHide"' + (prodFilter.hideDone ? ' checked' : '') + '> Hide published &amp; rejected</label>' +
+        '<div class="legend"><span><i></i>Pending</span><span><i class="ip"></i>In progress</span><span><i class="dn"></i>Done</span></div></div>' +
+        '<div id="prodList"></div>';
+      setView(html);
+      $$('#prodChips .chip').forEach(function (c) {
+        c.addEventListener('click', function () {
+          prodFilter.status = c.getAttribute('data-status');
+          $$('#prodChips .chip').forEach(function (x) { x.setAttribute('aria-pressed', x === c ? 'true' : 'false'); });
+          drawProductionList();
+        });
+      });
+      $('#prodSearch').addEventListener('input', function (e) { prodFilter.q = e.target.value; drawProductionList(); });
+      $('#prodHide').addEventListener('change', function (e) { prodFilter.hideDone = e.target.checked; drawProductionList(); });
+      drawProductionList();
+    }).catch(function (err) { if (isCurrent(token)) setView(pageHead('Production') + errorCard(err.message, 'production')); });
+  }
+
+  function drawProductionList() {
+    var d = App.cache.production;
+    var box = $('#prodList');
+    if (!box) return;
+    if (!d.items.length) {
+      box.innerHTML = '<div class="card">' + empty('clipboard', 'No episodes to track', 'Create an episode first; its production checklist appears here.',
+        '<button type="button" class="btn btn-primary" data-nav="episodes">Go to Episodes</button>') + '</div>';
+      box.querySelector('[data-nav]').addEventListener('click', function () { navigate('episodes'); });
+      return;
+    }
+    var q = prodFilter.q.trim().toLowerCase();
+    var items = d.items.filter(function (it) {
+      if (prodFilter.status && it.episode.status !== prodFilter.status) return false;
+      if (!prodFilter.status && prodFilter.hideDone && (it.episode.status === 'PUBLISHED' || it.episode.status === 'REJECTED')) return false;
+      if (q && (it.episode.title + ' #' + it.episode.episode_number + ' ' + (it.episode.category || '')).toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+    if (!items.length) {
+      box.innerHTML = '<div class="card">' + empty('search', 'Nothing matches these filters', 'Choose another status or clear the search.', '', true) + '</div>';
+      return;
+    }
+    box.innerHTML = '<div class="prod-grid">' + items.map(productionCard).join('') + '</div>';
+    bindProductionCards(box);
+  }
+
+  function productionCard(it) {
+    var ep = it.episode, cl = it.checklist;
+    return '<article class="card prod-card" data-ep="' + esc(ep.episode_id) + '">' +
+      '<div class="prod-head"><div><span class="num strong" style="color:var(--color-dark-teal)">#' + esc(ep.episode_number) + '</span>' +
+      '<h3 class="prod-title">' + esc(ep.title) + '</h3></div>' + badge(ep.status) + '</div>' +
+      progress(it.completion) +
+      '<div class="steps">' + App.boot.productionSteps.map(function (s) {
+        var st = cl[s.field] || 'PENDING';
+        return '<button type="button" class="step st-' + st + '" data-field="' + s.field + '" data-state="' + st + '" aria-label="' + esc(s.label + ': ' + STEP_LABEL[st] + '. Activate to change.') + '">' +
+          '<span class="tick">' + (st === 'DONE' ? icon('check', 12) : '') + '</span>' + esc(s.label) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="prod-foot"><span class="small muted">' + it.assetCount + ' asset(s) · ' + (cl.updated_at ? 'updated ' + esc(fmtAgo(cl.updated_at)) : 'not started') + '</span>' +
+      '<label class="sr-only" for="st_' + esc(ep.episode_id) + '">Episode status</label>' +
+      '<select class="select" id="st_' + esc(ep.episode_id) + '" data-status-select>' + App.boot.enums.EPISODE_STATUS.map(function (s) {
+        return '<option' + (s === ep.status ? ' selected' : '') + '>' + esc(s) + '</option>';
+      }).join('') + '</select></div></article>';
+  }
+
+  function bindProductionCards(box) {
+    $$('.prod-card', box).forEach(function (card) {
+      var epId = card.getAttribute('data-ep');
+      $$('.step', card).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (btn.getAttribute('aria-busy') === 'true') return;
+          var field = btn.getAttribute('data-field');
+          var next = STEP_CYCLE[btn.getAttribute('data-state')];
+          var patch = {}; patch[field] = next;
+          btn.setAttribute('aria-busy', 'true');
+          api('updateProductionChecklist', epId, patch).then(function (cl) {
+            var item = App.cache.production.items.filter(function (i) { return i.episode.episode_id === epId; })[0];
+            item.checklist = cl; item.completion = cl.completion_percentage;
+            if (cl.statusChange) {
+              // AUTO-03 moved the episode forward: keep counts and filters in step.
+              App.cache.production.statusCounts[cl.statusChange.from]--;
+              App.cache.production.statusCounts[cl.statusChange.to]++;
+              item.episode.status = cl.statusChange.to;
+              toast('#' + item.episode.episode_number + ' status → ' + cl.statusChange.to + ' (from checklist).', 'success');
+              renderProductionKeepFilters();
+              return;
+            }
+            var fresh = document.createElement('div');
+            fresh.innerHTML = productionCard(item);
+            card.parentNode.replaceChild(fresh.firstChild, card);
+            bindProductionCards(box);
+          }).catch(function (err) {
+            btn.removeAttribute('aria-busy');
+            toast(err.message, 'error');
+          });
+        });
+      });
+      var sel = card.querySelector('[data-status-select]');
+      sel.addEventListener('change', function () {
+        var item = App.cache.production.items.filter(function (i) { return i.episode.episode_id === epId; })[0];
+        var prev = item.episode.status;
+        sel.disabled = true;
+        api('updateEpisode', epId, { status: sel.value }).then(function (rec) {
+          App.cache.production.statusCounts[prev]--;
+          App.cache.production.statusCounts[rec.status]++;
+          item.episode.status = rec.status;
+          toast('Status set to ' + rec.status + '.', 'success');
+          renderProductionKeepFilters();
+        }).catch(function (err) {
+          sel.disabled = false; sel.value = prev; toast(err.message, 'error');
+        });
+      });
+    });
+  }
+  function renderProductionKeepFilters() {
+    // Re-draw counts and list from cache without refetching.
+    var counts = App.cache.production.statusCounts;
+    $$('#prodChips .chip').forEach(function (c) {
+      var s = c.getAttribute('data-status');
+      var n = s ? counts[s] || 0 : App.cache.production.items.length;
+      c.querySelector('.count').textContent = n;
+    });
+    drawProductionList();
+  }
+
+  /* =============================================================================
+   * VIEW: PUBLISHING
+   * ===========================================================================*/
+  var pubState = { tab: 'queue', platform: '', status: '', q: '', month: null,
+    calMode: 'month', week: null, calPlatform: '', calStatus: '',
+    hist: { from: '', to: '', platform: '', statuses: ['PUBLISHED'] } };
+
+  function renderPublishing(token, opts) {
+    if (opts && opts.tab) pubState.tab = opts.tab;
+    setView(pageHead('Publishing', 'Platform records, schedule and history') + skeleton(4));
+    api('getPublishingData').then(function (d) {
+      if (!isCurrent(token)) return;
+      App.cache.publishing = d;
+      var html = pageHead('Publishing', 'Record what is scheduled and published on each platform. Publish with each platform’s own scheduler.',
+        '<button type="button" class="btn btn-soft" id="readyBtn">' + icon('shield', 16) + ' Readiness check</button>' +
+        '<button type="button" class="btn btn-soft" id="planBtn">' + icon('calendar', 16) + ' Plan episode</button>' +
+        '<button type="button" class="btn btn-primary" id="newPubBtn">' + icon('plus', 16) + ' New record</button>');
+      html += '<section class="platform-cards" aria-label="Platform status">' + App.boot.enums.PLATFORM.map(function (p) {
+        var s = d.platformSummary[p];
+        var enabled = d.platformsEnabled.indexOf(p) !== -1;
+        return '<div class="card"><div class="pcard-head"><span class="pcard-name">' + esc(s.label) + '</span>' +
+          (enabled ? '<span class="platform-tag">' + PLATFORM_SHORT[p] + '</span>' : '<span class="badge b-neutral">Disabled</span>') + '</div>' +
+          '<div class="pcard-stats"><div><b>' + s.DRAFT + '</b><span>Draft</span></div><div><b>' + s.READY + '</b><span>Ready</span></div>' +
+          '<div><b>' + s.SCHEDULED + '</b><span>Sched.</span></div><div><b>' + s.PUBLISHED + '</b><span>Live</span></div></div>' +
+          (s.FAILED || s.CANCELLED ? '<div class="small" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
+            (s.FAILED ? badge('FAILED').replace('</span>', ' · ' + s.FAILED + '</span>') : '') +
+            (s.CANCELLED ? badge('CANCELLED').replace('</span>', ' · ' + s.CANCELLED + '</span>') : '') + '</div>' : '') + '</div>';
+      }).join('') + '</section>';
+      html += '<section class="card"><div class="toolbar" style="justify-content:space-between;margin-bottom:16px">' +
+        '<div class="tabs" role="tablist">' + [['queue', 'Records'], ['calendar', 'Calendar'], ['history', 'History']].map(function (t) {
+          return '<button type="button" class="tab" role="tab" data-tab="' + t[0] + '" aria-selected="' + (pubState.tab === t[0] ? 'true' : 'false') + '">' + t[1] + '</button>';
+        }).join('') + '</div></div><div id="pubBody"></div></section>';
+      setView(html);
+      $('#newPubBtn').addEventListener('click', function () { openPublicationForm(null, null, function () { navigate('publishing'); }); });
+      $('#readyBtn').addEventListener('click', function () { openReadiness(null); });
+      $('#planBtn').addEventListener('click', openPlanPicker);
+      $$('.tab').forEach(function (t) {
+        t.addEventListener('click', function () {
+          pubState.tab = t.getAttribute('data-tab');
+          $$('.tab').forEach(function (x) { x.setAttribute('aria-selected', x === t ? 'true' : 'false'); });
+          drawPublishingTab();
+        });
+      });
+      drawPublishingTab();
+    }).catch(function (err) { if (isCurrent(token)) setView(pageHead('Publishing') + errorCard(err.message, 'publishing')); });
+  }
+
+  function drawPublishingTab() {
+    if (pubState.tab === 'calendar') drawPubCalendar();
+    else if (pubState.tab === 'history') drawPubHistory();
+    else drawPubQueue();
+  }
+
+  function drawPubQueue() {
+    var d = App.cache.publishing, box = $('#pubBody');
+    var html = '<div class="toolbar" style="margin-bottom:16px"><div class="search">' + icon('search', 16) +
+      '<label class="sr-only" for="pubSearch">Search</label><input class="input" type="search" id="pubSearch" placeholder="Search episode or caption…" value="' + esc(pubState.q) + '"></div>' +
+      '<label class="sr-only" for="pubPlatform">Platform</label><select class="select" id="pubPlatform"><option value="">All platforms</option>' +
+      App.boot.enums.PLATFORM.map(function (p) { return '<option value="' + p + '"' + (pubState.platform === p ? ' selected' : '') + '>' + esc(platformLabel(p)) + '</option>'; }).join('') + '</select>' +
+      '<label class="sr-only" for="pubStatus">Status</label><select class="select" id="pubStatus"><option value="">All statuses</option>' +
+      App.boot.enums.PUBLICATION_STATUS.map(function (s) { return '<option' + (pubState.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div><div id="pubTable"></div>';
+    box.innerHTML = html;
+    $('#pubSearch').addEventListener('input', function (e) { pubState.q = e.target.value; drawPubTable(); });
+    $('#pubPlatform').addEventListener('change', function (e) { pubState.platform = e.target.value; drawPubTable(); });
+    $('#pubStatus').addEventListener('change', function (e) { pubState.status = e.target.value; drawPubTable(); });
+    drawPubTable();
+  }
+
+  function drawPubTable() {
+    var d = App.cache.publishing, box = $('#pubTable');
+    if (!d.publications.length) {
+      box.innerHTML = empty('send', 'No platform records yet', 'Open an episode and choose “Add platform records”, or create one record here.',
+        '<button type="button" class="btn btn-primary" data-act="first-pub">' + icon('plus', 16) + ' New record</button>');
+      box.querySelector('[data-act="first-pub"]').addEventListener('click', function () { openPublicationForm(null, null, function () { navigate('publishing'); }); });
+      return;
+    }
+    var q = pubState.q.trim().toLowerCase();
+    var list = d.publications.filter(function (p) {
+      if (pubState.platform && p.platform !== pubState.platform) return false;
+      if (pubState.status && p.status !== pubState.status) return false;
+      if (q && (p.episode_title + ' #' + p.episode_number + ' ' + p.caption + ' ' + p.hashtags).toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+    if (!list.length) { box.innerHTML = empty('search', 'No matching records', 'Change the filters to see more.', '', true); return; }
+    box.innerHTML = '<div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>Episode</th><th>Platform</th><th>Scheduled</th><th>Status</th><th>Post</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead><tbody>' +
+      list.map(function (p) {
+        return '<tr class="clickable" data-id="' + esc(p.publication_id) + '">' +
+          '<td class="title-cell" data-label="Episode">#' + esc(p.episode_number) + ' ' + esc(p.episode_title) + '<span class="sub">' + esc(p.caption ? p.caption.slice(0, 70) + (p.caption.length > 70 ? '…' : '') : 'No caption yet') + '</span></td>' +
+          '<td data-label="Platform"><span class="platform-tag">' + PLATFORM_SHORT[p.platform] + '</span> <span class="small">' + esc(platformLabel(p.platform)) + '</span></td>' +
+          '<td data-label="Scheduled" class="small nowrap">' + esc(fmtDateTime(p.scheduled_at)) + '</td>' +
+          '<td data-label="Status">' + badge(p.status) + '</td>' +
+          '<td data-label="Post">' + (p.post_url ? '<a href="' + esc(p.post_url) + '" target="_blank" rel="noopener noreferrer" data-link>View ' + icon('external', 13) + '</a>' : '<span class="muted">—</span>') + '</td>' +
+          '<td class="actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-rec>' + icon('edit', 15) + ' Edit</button></td></tr>';
+      }).join('') + '</tbody></table></div><div class="small muted" style="margin-top:10px">Showing ' + list.length + ' of ' + d.publications.length + '</div>';
+    bindPubRows(box);
+  }
+
+  /** Row/item click opens the publishing workflow; an Edit button opens the record form. */
+  function bindPubRows(box) {
+    $$('tr[data-id], [data-pub]', box).forEach(function (el) {
+      el.addEventListener('click', function (ev) {
+        if (ev.target.closest('[data-link]')) return;
+        var id = el.getAttribute('data-id') || el.getAttribute('data-pub');
+        if (ev.target.closest('[data-edit-rec]')) {
+          findPublication(id).then(function (rec) { if (rec) openPublicationForm(rec, null, function () { navigate('publishing'); }); });
+          return;
+        }
+        openWorkflow(id, function () { navigate('publishing'); });
+      });
+    });
+  }
+
+  /* ---------- Calendar (Phase 3: month/week views, filters) ---------- */
+  function mondayOf(key) { return addDays(key, -((keyToUTC(key).getUTCDay() + 6) % 7)); }
+
+  /** Calendar entries after the platform/status filters; mirrored SCHEDULE rows are skipped. */
+  function calItems() {
+    var d = App.cache.publishing, out = [], mirrored = {};
+    d.publications.forEach(function (p) { if (p.scheduled_at) mirrored[p.episode_id + '|' + p.platform + '|' + p.scheduled_at] = true; });
+    d.publications.forEach(function (p) {
+      if (!p.scheduled_at) return;
+      if (pubState.calPlatform && p.platform !== pubState.calPlatform) return;
+      if (pubState.calStatus ? p.status !== pubState.calStatus : p.status === 'CANCELLED') return;
+      out.push({ kind: 'pub', rec: p });
+    });
+    if (!pubState.calStatus) d.schedule.forEach(function (s) {
+      // Rows mirrored from a publication (Phase 2 sync) are already shown as the publication.
+      if (!s.scheduled_at || s.status === 'CANCELLED' || s.status === 'DONE' || mirrored[s.episode_id + '|' + s.platform + '|' + s.scheduled_at]) return;
+      if (pubState.calPlatform && s.platform !== pubState.calPlatform) return;
+      out.push({ kind: 'sched', rec: s });
+    });
+    out.sort(function (a, b) { return a.rec.scheduled_at < b.rec.scheduled_at ? -1 : (a.rec.scheduled_at > b.rec.scheduled_at ? 1 : 0); });
+    return out;
+  }
+
+  function calItemHtml(it, long) {
+    var r = it.rec;
+    var label = PLATFORM_SHORT[r.platform] + ' ' + timePart(r.scheduled_at) + ' · ' + r.episode_title;
+    if (it.kind !== 'pub') {
+      return '<span class="cal-item sched' + (long ? ' long' : '') + '" title="' + esc('Schedule entry: ' + platformLabel(r.platform) + ' · ' + r.episode_title) + '">' + esc(label) + '</span>';
+    }
+    return '<button type="button" class="cal-item s-' + esc(r.status) + (long ? ' long' : '') + '" data-pub="' + esc(r.publication_id) + '" title="' +
+      esc(platformLabel(r.platform) + ' · ' + r.status + ' · ' + r.episode_title) + '">' + esc(label) +
+      (long ? '<span class="cal-st">' + esc(r.status) + '</span>' : '') + '</button>';
+  }
+
+  function drawPubCalendar() {
+    var box = $('#pubBody'), today = App.boot.today;
+    if (!pubState.month) pubState.month = today.slice(0, 7);
+    if (!pubState.week) pubState.week = mondayOf(today);
+    var items = calItems(), byDay = {};
+    items.forEach(function (it) { var k = datePart(it.rec.scheduled_at); (byDay[k] = byDay[k] || []).push(it); });
+    var tools = '<div class="toolbar cal-tools">' +
+      '<div class="tabs" role="tablist" aria-label="Calendar view">' + [['month', 'Month'], ['week', 'Week']].map(function (t) {
+        return '<button type="button" class="tab" role="tab" data-cal-mode="' + t[0] + '" aria-selected="' + (pubState.calMode === t[0] ? 'true' : 'false') + '">' + t[1] + '</button>';
+      }).join('') + '</div>' +
+      '<label class="sr-only" for="calPlatform">Platform</label><select class="select" id="calPlatform"><option value="">All platforms</option>' +
+      App.boot.enums.PLATFORM.map(function (p) { return '<option value="' + p + '"' + (pubState.calPlatform === p ? ' selected' : '') + '>' + esc(platformLabel(p)) + '</option>'; }).join('') + '</select>' +
+      '<label class="sr-only" for="calStatus">Status</label><select class="select" id="calStatus"><option value="">All except cancelled</option>' +
+      App.boot.enums.PUBLICATION_STATUS.map(function (st) { return '<option' + (pubState.calStatus === st ? ' selected' : '') + '>' + st + '</option>'; }).join('') + '</select></div>';
+    var legend = '<div class="legend" style="margin-top:12px"><span><i class="ip"></i>Ready / scheduled</span><span><i class="dn" style="background:var(--color-success);border-color:var(--color-success)"></i>Published</span><span><i></i>Draft</span><span>Dotted = SCHEDULE entry without a platform record</span><span>Click an item to open its workflow (move, publish, retry).</span></div>';
+    box.innerHTML = tools + (pubState.calMode === 'week' ? calWeekHtml(byDay, today) : calMonthHtml(byDay, today)) + legend;
+
+    $$('[data-cal-mode]', box).forEach(function (b) {
+      b.addEventListener('click', function () { pubState.calMode = b.getAttribute('data-cal-mode'); drawPubCalendar(); });
+    });
+    $('#calPlatform').addEventListener('change', function (e) { pubState.calPlatform = e.target.value; drawPubCalendar(); });
+    $('#calStatus').addEventListener('change', function (e) { pubState.calStatus = e.target.value; drawPubCalendar(); });
+    $$('[data-m]', box).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var y = +pubState.month.slice(0, 4), mo = +pubState.month.slice(5, 7) + (+b.getAttribute('data-m'));
+        if (mo < 1) { mo = 12; y--; } if (mo > 12) { mo = 1; y++; }
+        pubState.month = y + '-' + (mo < 10 ? '0' : '') + mo;
+        drawPubCalendar();
+      });
+    });
+    $$('[data-w]', box).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var dir = b.getAttribute('data-w');
+        pubState.week = dir === 'today' ? mondayOf(today) : addDays(pubState.week, 7 * (+dir));
+        drawPubCalendar();
+      });
+    });
+    bindPubRows(box);
+  }
+
+  function calMonthHtml(byDay, today) {
+    var y = +pubState.month.slice(0, 4), mo = +pubState.month.slice(5, 7);
+    var first = pubState.month + '-01';
+    var gridStart = mondayOf(first);
+    var cells = '';
+    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach(function (n) { cells += '<div class="cal-dow">' + n + '</div>'; });
+    for (var i = 0; i < 42; i++) {
+      var key = addDays(gridStart, i);
+      var inMonth = key.slice(0, 7) === pubState.month;
+      if (i >= 35 && !inMonth && addDays(gridStart, 35).slice(0, 7) !== pubState.month) break;
+      cells += '<div class="cal-cell' + (inMonth ? '' : ' out') + (key === today ? ' today' : '') + '"><div class="cal-num">' + (+key.slice(8)) + '</div>' +
+        (byDay[key] || []).map(function (it) { return calItemHtml(it, false); }).join('') + '</div>';
+    }
+    var count = 0;
+    Object.keys(byDay).forEach(function (k) { if (k.slice(0, 7) === pubState.month) count += byDay[k].filter(function (it) { return it.kind === 'pub'; }).length; });
+    return '<div class="cal-head"><button type="button" class="btn btn-soft btn-icon" data-m="-1" aria-label="Previous month">' + icon('chevL') + '</button>' +
+      '<div style="text-align:center"><div class="strong">' + MONTHS_LONG[mo - 1] + ' ' + y + '</div><div class="small muted">' + count + ' record(s) shown</div></div>' +
+      '<button type="button" class="btn btn-soft btn-icon" data-m="1" aria-label="Next month">' + icon('chevR') + '</button></div>' +
+      '<div class="calendar">' + cells + '</div>';
+  }
+
+  function calWeekHtml(byDay, today) {
+    var start = pubState.week, end = addDays(start, 6), cols = '', count = 0;
+    for (var i = 0; i < 7; i++) {
+      var key = addDays(start, i), list = byDay[key] || [];
+      count += list.filter(function (it) { return it.kind === 'pub'; }).length;
+      cols += '<div class="week-col' + (key === today ? ' today' : '') + '"><div class="week-day"><span>' + ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i] + '</span><b>' + (+key.slice(8)) + '</b></div>' +
+        (list.length ? list.map(function (it) { return calItemHtml(it, true); }).join('') : '<div class="small muted week-empty">—</div>') + '</div>';
+    }
+    return '<div class="cal-head"><button type="button" class="btn btn-soft btn-icon" data-w="-1" aria-label="Previous week">' + icon('chevL') + '</button>' +
+      '<div style="text-align:center"><div class="strong">' + esc(fmtDate(start)) + ' – ' + esc(fmtDate(end)) + '</div><div class="small muted">' + count + ' record(s) shown · ' +
+      '<button type="button" class="linkish" data-w="today">This week</button></div></div>' +
+      '<button type="button" class="btn btn-soft btn-icon" data-w="1" aria-label="Next week">' + icon('chevR') + '</button></div>' +
+      '<div class="week-grid">' + cols + '</div>';
+  }
+
+  /* ---------- History (Phase 3: filters, failed/cancelled, CSV export) ---------- */
+  var histToken = 0;
+  function drawPubHistory() {
+    var box = $('#pubBody'), h = pubState.hist;
+    box.innerHTML = '<form class="toolbar hist-tools" id="histForm" novalidate>' +
+      '<label class="field-inline">From <input class="input" type="date" name="from" value="' + esc(h.from) + '"></label>' +
+      '<label class="field-inline">To <input class="input" type="date" name="to" value="' + esc(h.to) + '"></label>' +
+      '<label class="sr-only" for="histPlatform">Platform</label><select class="select" id="histPlatform" name="platform"><option value="">All platforms</option>' +
+      App.boot.enums.PLATFORM.map(function (p) { return '<option value="' + p + '"' + (h.platform === p ? ' selected' : '') + '>' + esc(platformLabel(p)) + '</option>'; }).join('') + '</select>' +
+      '<div class="chips" role="group" aria-label="Statuses">' + ['PUBLISHED', 'FAILED', 'CANCELLED'].map(function (st) {
+        return '<label class="chip"><input type="checkbox" name="st" value="' + st + '"' + (h.statuses.indexOf(st) !== -1 ? ' checked' : '') + '> ' + st + '</label>';
+      }).join('') + '</div>' +
+      '<button type="button" class="btn btn-soft btn-sm" data-export>' + icon('download', 14) + ' Export CSV</button></form><div id="histBody"></div>';
+    var form = $('#histForm');
+    var read = function () {
+      var el = form.elements;
+      var v = { from: el.from.value, to: el.to.value, platform: el.platform.value, statuses: $$('[name="st"]:checked', form).map(function (c) { return c.value; }) };
+      if (!v.statuses.length) { v.statuses = ['PUBLISHED']; form.querySelector('[name="st"][value="PUBLISHED"]').checked = true; }
+      return v;
+    };
+    $$('input, select', form).forEach(function (el) { el.addEventListener('change', function () { pubState.hist = read(); loadHistory(); }); });
+    form.querySelector('[data-export]').addEventListener('click', function () { exportHistory(read()); });
+    loadHistory();
+  }
+
+  function loadHistory() {
+    var body = $('#histBody'), f = pubState.hist, token = ++histToken;
+    if (!body) return;
+    if (f.from && f.to && f.from > f.to) { body.innerHTML = '<p class="small text-danger">“From” is after “To”.</p>'; return; }
+    body.innerHTML = '<div class="skeleton sk-line"></div><div class="skeleton sk-line" style="width:70%"></div>';
+    api('getPublicationHistory', f).then(function (h) {
+      if (token !== histToken || !$('#histBody')) return;
+      if (!h.rows.length) { body.innerHTML = empty('check', 'Nothing here', 'No records match these filters. Published records appear here with their link.', '', true); return; }
+      body.innerHTML = '<div class="hist-summary small"><b>' + h.total + '</b> record(s) · ' + h.episodes + ' episode(s)' +
+        App.boot.enums.PLATFORM.filter(function (p) { return h.byPlatform[p]; }).map(function (p) { return ' · ' + PLATFORM_SHORT[p] + ' ' + h.byPlatform[p]; }).join('') + '</div>' +
+        '<div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>Date</th><th>Episode</th><th>Platform</th><th>Status</th><th>Link / note</th></tr></thead><tbody>' +
+        h.rows.map(function (p) {
+          return '<tr class="clickable" data-id="' + esc(p.publication_id) + '"><td data-label="Date" class="small nowrap">' + esc(fmtDateTime(p.date)) + '</td>' +
+            '<td class="title-cell" data-label="Episode">#' + esc(p.episode_number) + ' ' + esc(p.episode_title) + '</td>' +
+            '<td data-label="Platform"><span class="platform-tag">' + PLATFORM_SHORT[p.platform] + '</span> <span class="small">' + esc(platformLabel(p.platform)) + '</span></td>' +
+            '<td data-label="Status">' + badge(p.status) + '</td>' +
+            '<td data-label="Link / note">' + (p.post_url && p.status === 'PUBLISHED' ? '<a href="' + esc(p.post_url) + '" target="_blank" rel="noopener noreferrer" data-link>Open post ' + icon('external', 13) + '</a>' +
+              (p.platform_post_id ? '<span class="sub">ID ' + esc(p.platform_post_id) + '</span>' : '') :
+              '<span class="small muted">' + esc(p.last_error || '—') + '</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+      bindPubRows(body);
+    }).catch(function (err) { if (token === histToken && $('#histBody')) body.innerHTML = '<p class="small text-danger">' + esc(err.message) + '</p>'; });
+  }
+
+  function exportHistory(f) {
+    api('exportPublicationHistoryCsv', f).then(function (c) {
+      if (!c.rows) { toast('Nothing to export for these filters.', 'error'); return; }
+      var m = openModal({
+        title: 'Export publication history', size: 'sm',
+        body: '<p class="mt-0">' + c.rows + ' row(s) ready as <b>' + esc(c.filename) + '</b>.</p>' +
+          '<p class="small muted mb-0">Opens in Google Sheets or Excel. Cells that start with =, +, - or @ get a leading \' so they are never run as formulas.</p>',
+        footer: '<button type="button" class="btn btn-soft spacer" data-copy-csv>' + icon('clipboard', 14) + ' Copy CSV</button>' +
+          '<button type="button" class="btn btn-primary" data-dl>' + icon('download', 14) + ' Download</button>'
+      });
+      m.root.querySelector('[data-copy-csv]').addEventListener('click', function () { copyText(c.csv, 'CSV copied.'); });
+      m.root.querySelector('[data-dl]').addEventListener('click', function () {
+        try {
+          var url = URL.createObjectURL(new Blob(['﻿' + c.csv], { type: 'text/csv;charset=utf-8' }));
+          var a = document.createElement('a');
+          a.href = url; a.download = c.filename;
+          document.body.appendChild(a); a.click();
+          setTimeout(function () { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a); }, 1000);
+          toast('Download started. If nothing happens, use “Copy CSV”.', 'success');
+        } catch (e) { toast('Download is blocked here; use “Copy CSV”.', 'error'); }
+      });
+    }).catch(function (err) { toast(err.message, 'error'); });
+  }
+
+  /**
+   * Create (rec = null) or edit a publication record.
+   * presetEpisodeId preselects the episode when creating.
+   */
+  function openPublicationForm(rec, presetEpisodeId, onSaved) {
+    var isEdit = !!rec;
+    var r = rec || {};
+    var episodesPromise = App.cache.episodes ? Promise.resolve(App.cache.episodes) : api('getEpisodes').then(function (d) { App.cache.episodes = d.episodes; return d.episodes; });
+    episodesPromise.then(function (episodes) {
+      if (!isEdit && !episodes.length) {
+        toast('Create an episode first.', 'error');
+        return;
+      }
+      var epOptions = episodes.map(function (e) { return { value: e.episode_id, label: '#' + e.episode_number + ' ' + e.title }; });
+      var captions = (App.cache.publishing && App.cache.publishing.captions) || [];
+      var draft = isEdit ? captions.filter(function (c) { return c.episode_id === r.episode_id && c.platform === r.platform; })[0] : null;
+      var body = '<form id="pubForm" novalidate><div class="form-error" role="alert"></div><div class="form-grid">' +
+        (isEdit
+          ? field({ name: '_episode', label: 'Episode', value: '#' + r.episode_number + ' ' + r.episode_title, readonly: true }) +
+            field({ name: '_platform', label: 'Platform', value: platformLabel(r.platform), readonly: true })
+          : field({ name: 'episode_id', label: 'Episode', type: 'select', value: presetEpisodeId || '', options: epOptions, required: true }) +
+            field({ name: 'platform', label: 'Platform', type: 'select', value: '', options: App.boot.enums.PLATFORM.map(function (p) { return { value: p, label: platformLabel(p) }; }), required: true })) +
+        field({ name: 'status', label: 'Status', type: 'select', value: r.status || 'DRAFT', options: App.boot.enums.PUBLICATION_STATUS }) +
+        field({ name: 'scheduled_at', label: 'Scheduled (WIB)', type: 'datetime-local', value: toLocalInput(r.scheduled_at), hint: 'Required for SCHEDULED.' }) +
+        field({ name: 'caption', label: 'Caption', type: 'textarea', value: r.caption, maxlength: 5000, full: true }) +
+        (draft ? '<div class="full"><div class="label" style="margin-bottom:6px">Caption draft from CAPTIONS sheet</div><div class="caption-draft">' +
+          esc([draft.title, draft.description, draft.cta].filter(Boolean).join('\n\n')) + '</div><button type="button" class="btn btn-ghost btn-sm" data-use-draft style="margin-top:6px">Use this draft</button></div>' : '') +
+        field({ name: 'hashtags', label: 'Hashtags', value: r.hashtags, maxlength: 500, full: true, placeholder: '#SciPlora #BelajarSains' }) +
+        field({ name: 'video_url', label: 'Video URL', type: 'url', value: r.video_url, placeholder: 'https://drive.google.com/…' }) +
+        field({ name: 'cover_url', label: 'Cover URL', type: 'url', value: r.cover_url, placeholder: 'https://drive.google.com/…' }) +
+        field({ name: 'post_url', label: 'Published post URL', type: 'url', value: r.post_url, placeholder: 'https://…', hint: 'Required for PUBLISHED.' }) +
+        field({ name: 'platform_post_id', label: 'Platform post ID', value: r.platform_post_id, maxlength: 200 }) +
+        (isEdit && r.status === 'PUBLISHED' ? '<div class="full small muted">Published ' + esc(fmtDateTime(r.published_at)) + '</div>' : '') +
+        (isEdit && r.last_error ? '<div class="full form-error show">Last error: ' + esc(r.last_error) + '</div>' : '') +
+        '</div></form>';
+      var m = openModal({
+        title: isEdit ? platformLabel(r.platform) + ' · #' + r.episode_number : 'New platform record',
+        body: body,
+        footer: (isEdit && r.status !== 'PUBLISHED' ? '<button type="button" class="btn btn-secondary spacer" data-mark>' + icon('check', 15) + ' Mark as published</button>' : '') +
+          '<button type="button" class="btn btn-soft" data-close>Cancel</button><button type="button" class="btn btn-primary" data-save>' + (isEdit ? 'Save' : 'Create record') + '</button>'
+      });
+      var form = m.root.querySelector('#pubForm');
+      var save = m.root.querySelector('[data-save]');
+      var useDraft = m.root.querySelector('[data-use-draft]');
+      if (useDraft) useDraft.addEventListener('click', function () {
+        form.querySelector('[name="caption"]').value = [draft.title, draft.description, draft.cta].filter(Boolean).join('\n\n');
+        if (draft.hashtags) form.querySelector('[name="hashtags"]').value = draft.hashtags;
+      });
+      var validate = function (v) {
+        var ok = true;
+        ['video_url', 'cover_url', 'post_url'].forEach(function (f) {
+          if (v[f] && !/^https?:\/\/\S+$/i.test(v[f])) { fieldError(form, f, 'Must start with http:// or https://'); ok = false; }
+        });
+        if (v.status === 'SCHEDULED' && !v.scheduled_at) { fieldError(form, 'scheduled_at', 'Choose a date and time.'); ok = false; }
+        if (v.status === 'PUBLISHED' && !v.post_url) { fieldError(form, 'post_url', 'Enter the published post URL.'); ok = false; }
+        return ok;
+      };
+      var submit = function () {
+        clearErrors(form);
+        var v = formValues(form);
+        delete v._episode; delete v._platform;
+        if (!validate(v)) return;
+        setBusy(save, true);
+        (isEdit ? api('updatePublication', r.publication_id, v) : api('createPublication', v)).then(function () {
+          m.close(); toast(isEdit ? 'Record saved.' : 'Record created.', 'success');
+          if (onSaved) onSaved();
+        }).catch(function (err) { setBusy(save, false); formError(form, err.message); });
+      };
+      save.addEventListener('click', submit);
+      form.addEventListener('submit', function (ev) { ev.preventDefault(); submit(); });
+      var mark = m.root.querySelector('[data-mark]');
+      if (mark) mark.addEventListener('click', function () {
+        clearErrors(form);
+        var url = form.querySelector('[name="post_url"]').value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) { fieldError(form, 'post_url', 'Enter the published post URL (http/https) first.'); form.querySelector('[name="post_url"]').focus(); return; }
+        setBusy(mark, true);
+        api('markAsPublished', r.publication_id, url).then(function () {
+          m.close(); toast('Marked as published.', 'success'); if (onSaved) onSaved();
+        }).catch(function (err) { setBusy(mark, false); formError(form, err.message); });
+      });
+    }).catch(function (err) { toast(err.message, 'error'); });
+  }
+
+  /* =============================================================================
+   * PHASE 3: publishing workflow, schedule planner
+   * ===========================================================================*/
+  function copyText(text, okMsg) {
+    if (!text) { toast('Nothing to copy yet.', 'error'); return; }
+    var done = function () { toast(okMsg || 'Copied.', 'success'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { toast('Copy is blocked here; select the text instead.', 'error'); });
+    else toast('Copy is not available here; select the text instead.', 'error');
+  }
+
+  /**
+   * Small modal with one field. Resolves the value ('' allowed), or null when cancelled.
+   * opts.submit(value) may return a promise: the modal stays open and shows the error if it fails.
+   */
+  function promptValue(opts) {
+    return new Promise(function (resolve) {
+      var decided = false;
+      var m = openModal({
+        title: opts.title, size: 'sm',
+        body: (opts.message ? '<p class="mt-0 small muted">' + esc(opts.message) + '</p>' : '') +
+          '<form id="promptForm" novalidate><div class="form-error" role="alert"></div>' + field(opts.field) + '</form>',
+        footer: '<button type="button" class="btn btn-soft" data-close>Cancel</button><button type="button" class="btn ' +
+          (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-ok>' + esc(opts.confirmLabel || 'Save') + '</button>',
+        onClose: function () { if (!decided) resolve(null); }
+      });
+      var form = m.root.querySelector('#promptForm');
+      var ok = function () {
+        clearErrors(form);
+        var v = formValues(form)[opts.field.name] || '';
+        var err = opts.validate ? opts.validate(v) : '';
+        if (err) { fieldError(form, opts.field.name, err); return; }
+        var finish = function () { decided = true; m.close(); resolve(v); };
+        if (!opts.submit) { finish(); return; }
+        var btn = m.root.querySelector('[data-ok]');
+        setBusy(btn, true);
+        opts.submit(v).then(finish, function (e) { setBusy(btn, false); formError(form, e.message); });
+      };
+      m.root.querySelector('[data-ok]').addEventListener('click', ok);
+      form.addEventListener('submit', function (ev) { ev.preventDefault(); ok(); });
+    });
+  }
+
+  /** Publication record from the cache, loading the Publishing data when needed. */
+  function findPublication(id) {
+    var pick = function (d) { return d.publications.filter(function (p) { return p.publication_id === id; })[0]; };
+    var hit = App.cache.publishing && pick(App.cache.publishing);
+    if (hit) return Promise.resolve(hit);
+    return api('getPublishingData').then(function (d) { App.cache.publishing = d; return pick(d); });
+  }
+
+  /** Step-by-step workflow for one platform record (getPublicationWorkflow). */
+  function openWorkflow(id, onChanged) {
+    var changed = onChanged || function () { navigate(App.view); };
+    var m = openModal({ title: 'Publishing workflow', size: 'lg',
+      body: '<div class="skeleton sk-line"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line" style="width:60%"></div>' });
+    api('getPublicationWorkflow', id).then(function (w) {
+      m.root.querySelector('.modal-head h2').textContent = w.label + ' · #' + w.episode_number + ' ' + w.title;
+      var published = w.status === 'PUBLISHED', closed = w.status === 'FAILED' || w.status === 'CANCELLED';
+      var link = function (href, ic, label, cls) {
+        return '<a class="btn ' + (cls || 'btn-ghost') + ' btn-sm" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + icon(ic, 14) + ' ' + esc(label) + '</a>';
+      };
+      m.root.querySelector('.modal-body').innerHTML =
+        '<div class="wf-head">' + badge(w.status) + '<span class="small muted">' + (w.scheduled_at ? 'Scheduled ' + esc(fmtDateTime(w.scheduled_at)) + ' WIB' : 'No date yet') + '</span>' +
+          '<div class="grow">' + progress(w.progress) + '</div></div>' +
+        (w.last_error ? '<div class="form-error show">Last error: ' + esc(w.last_error) + '</div>' : '') +
+        '<ol class="wf-steps">' + w.steps.map(function (st) {
+          return '<li class="' + (st.done ? 'done' : (st.id === w.nextStep ? 'next' : '')) + '"><span class="wf-mark">' + (st.done ? icon('check', 13) : '') + '</span><div>' +
+            '<div class="line1">' + esc(st.label) + (st.optional ? ' <span class="muted small">(optional)</span>' : '') + '</div>' +
+            (st.hint ? '<div class="small muted">' + esc(st.hint) + '</div>' : '') + '</div></li>';
+        }).join('') + '</ol>' +
+        '<div class="inline-actions wf-links">' + link(w.tool.url, 'external', 'Open ' + w.tool.name, 'btn-soft') +
+          (w.video ? link(w.video, 'play', 'Video') : '') + (w.driveFolderUrl ? link(w.driveFolderUrl, 'folder', 'Drive folder') : '') +
+          (published && w.post_url ? link(w.post_url, 'external', 'Live post') : '') + '</div>' +
+        '<div class="section-head"><div class="section-title">Text to paste</div><button type="button" class="btn btn-ghost btn-sm" data-copy-wf>' + icon('clipboard', 14) + ' Copy</button></div>' +
+        (w.copyText ? '<div class="caption-draft">' + esc(w.copyText) + '</div>' : '<p class="small muted">No caption in this record yet. Use “Edit record” → “Use this draft”.</p>') +
+        (!published && !closed ? '<div class="section-title" style="margin-top:16px">Checks</div>' + checkList(w.issues, w.warnings) +
+          '<form id="wfPubForm" novalidate class="wf-publish"><div class="form-error" role="alert"></div>' +
+          field({ name: 'post_url', label: 'Live post URL', type: 'url', placeholder: 'https://…', hint: 'Paste it after the video is live; the post ID is read from it.' }) +
+          '<button type="button" class="btn btn-secondary btn-sm" data-wf-publish>' + icon('check', 14) + ' Mark as published</button></form>' : '');
+      var foot = document.createElement('div');
+      foot.className = 'modal-foot';
+      foot.innerHTML = (!published && w.status !== 'FAILED' ? '<button type="button" class="btn btn-ghost spacer" data-wf-fail>' + icon('alert', 14) + ' Mark failed</button>' : '<span class="spacer"></span>') +
+        (closed ? '<button type="button" class="btn btn-secondary" data-wf-retry>' + icon('refresh', 14) + ' Retry</button>' : '') +
+        (!published ? '<button type="button" class="btn btn-soft" data-wf-move>' + icon('calendar', 14) + ' Move</button>' : '') +
+        '<button type="button" class="btn btn-primary" data-wf-edit>' + icon('edit', 14) + ' Edit record</button>';
+      m.root.querySelector('.modal').appendChild(foot);
+
+      var q = function (sel) { return m.root.querySelector(sel); };
+      var result = null; // response of the last prompt-driven action
+      var after = function (res, type) { m.close(); toast(res.message, type || 'success'); changed(); };
+      q('[data-copy-wf]').addEventListener('click', function () { copyText(w.copyText, 'Caption and hashtags copied.'); });
+      q('[data-wf-edit]').addEventListener('click', function () {
+        findPublication(id).then(function (rec) {
+          if (!rec) { toast('Record not found; refresh the page.', 'error'); return; }
+          m.close(); openPublicationForm(rec, null, changed);
+        }).catch(function (err) { toast(err.message, 'error'); });
+      });
+      var mv = q('[data-wf-move]');
+      if (mv) mv.addEventListener('click', function () {
+        promptValue({
+          title: 'Move to another time', confirmLabel: 'Move',
+          message: 'If it is already scheduled in ' + w.tool.name + ', change it there too.',
+          field: { name: 'when', label: 'New date and time (WIB)', type: 'datetime-local', value: toLocalInput(w.scheduled_at), required: true },
+          validate: function (v) { return v ? '' : 'Choose a date and time.'; },
+          submit: function (v) { return apiFull('reschedulePublication', id, v).then(function (res) { result = res; }); }
+        }).then(function (v) {
+          if (v !== null) after(result, result.data.warnings.length ? 'info' : 'success');
+        });
+      });
+      var fl = q('[data-wf-fail]');
+      if (fl) fl.addEventListener('click', function () {
+        promptValue({
+          title: 'Mark as failed', danger: true, confirmLabel: 'Mark failed',
+          message: 'Record what went wrong on ' + w.label + '. You can retry later.',
+          field: { name: 'reason', label: 'What went wrong?', type: 'textarea', maxlength: 500, required: true },
+          validate: function (v) { return v.trim() ? '' : 'Describe what went wrong.'; },
+          submit: function (v) { return apiFull('markPublicationFailed', id, v).then(function (res) { result = res; }); }
+        }).then(function (v) { if (v !== null) after(result); });
+      });
+      var rt = q('[data-wf-retry]');
+      if (rt) rt.addEventListener('click', function () {
+        promptValue({
+          title: 'Retry', confirmLabel: 'Back to READY',
+          message: 'The record returns to READY and the error is cleared. Leave the date empty to choose it later.',
+          field: { name: 'when', label: 'New date and time (WIB, optional)', type: 'datetime-local', value: '' },
+          submit: function (v) { return apiFull('retryPublication', id, v).then(function (res) { result = res; }); }
+        }).then(function (v) { if (v !== null) after(result); });
+      });
+      var pb = q('[data-wf-publish]');
+      if (pb) pb.addEventListener('click', function () {
+        var form = q('#wfPubForm');
+        clearErrors(form);
+        var url = form.querySelector('[name="post_url"]').value.trim();
+        if (!/^https?:\/\/\S+$/i.test(url)) { fieldError(form, 'post_url', 'Enter the live post URL (http/https).'); return; }
+        setBusy(pb, true);
+        apiFull('markAsPublished', id, url).then(function (res) { after(res, /check it/.test(res.message) ? 'info' : 'success'); })
+          .catch(function (err) { setBusy(pb, false); formError(form, err.message); });
+      });
+    }).catch(function (err) { m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>'; });
+  }
+
+  /** Choose an episode, then open the planner. */
+  function openPlanPicker() {
+    var p = App.cache.episodes ? Promise.resolve(App.cache.episodes) : api('getEpisodes').then(function (d) { App.cache.episodes = d.episodes; return d.episodes; });
+    p.then(function (eps) {
+      var list = eps.filter(function (e) { return e.status !== 'REJECTED'; });
+      if (!list.length) { toast('No episode to plan yet. Create an episode first.', 'error'); return; }
+      promptValue({
+        title: 'Plan publishing', confirmLabel: 'Continue',
+        field: { name: 'ep', label: 'Episode', type: 'select', value: list[0].episode_id,
+          options: list.map(function (e) { return { value: e.episode_id, label: '#' + e.episode_number + ' ' + e.title + ' · ' + e.status }; }) }
+      }).then(function (v) { if (v) openSchedulePlanner(v, function () { navigate('publishing'); }); });
+    }).catch(function (err) { toast(err.message, 'error'); });
+  }
+
+  /** Suggests a day for all platforms (suggestPublishingSlots); the owner adjusts and saves (scheduleEpisode). */
+  function openSchedulePlanner(episodeId, onDone) {
+    var done = onDone || function () { navigate(App.view); };
+    var m = openModal({ title: 'Plan publishing', size: 'lg', body: '<div class="skeleton sk-line"></div><div class="skeleton sk-line"></div>' });
+    var load = function (from) {
+      api('suggestPublishingSlots', episodeId, from ? { from: from } : {}).then(draw)
+        .catch(function (err) { m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>'; });
+    };
+    var draw = function (s) {
+      m.root.querySelector('.modal-head h2').textContent = 'Plan publishing · #' + s.episode_number + ' ' + s.title;
+      m.root.querySelector('.modal-body').innerHTML =
+        '<p class="small muted mt-0">Suggested from your preferred days (' + esc(s.preferredDays.join(', ')) + ') at ' + esc(s.time) +
+        ' WIB. Days that already have another episode, and weeks that reached the weekly target, are skipped. Nothing is posted: you still schedule each video in the platform’s own tool.</p>' +
+        '<form id="planForm" novalidate><div class="form-error" role="alert"></div>' +
+        '<div class="plan-from">' + field({ name: 'from', label: 'Start looking from', type: 'date', value: s.date }) +
+        '<button type="button" class="btn btn-soft btn-sm" data-resuggest>' + icon('refresh', 14) + ' Suggest again</button></div>' +
+        (s.notes.length ? '<ul class="check-list">' + s.notes.map(function (n) { return '<li class="warn">' + esc(n) + '</li>'; }).join('') + '</ul>' : '') +
+        '<div class="table-wrap"><table class="table stack-mobile plan-table"><thead><tr><th>Include</th><th>Platform</th><th>Now</th><th>New date and time (WIB)</th></tr></thead><tbody>' +
+        s.slots.map(function (sl) {
+          var skip = sl.action === 'skip';
+          return '<tr><td data-label="Include"><input type="checkbox" name="inc_' + sl.platform + '"' + (skip ? ' disabled' : ' checked') + ' aria-label="Include ' + esc(sl.label) + '"></td>' +
+            '<td data-label="Platform"><span class="platform-tag">' + PLATFORM_SHORT[sl.platform] + '</span> <span class="small">' + esc(sl.label) + '</span></td>' +
+            '<td data-label="Now" class="small">' + (sl.status ? badge(sl.status) + ' ' + (sl.current ? esc(fmtDateTime(sl.current)) : '<span class="muted">no date</span>') : '<span class="muted">No record yet (created as DRAFT)</span>') + '</td>' +
+            '<td data-label="New date">' + (skip ? '<span class="small muted">Already published</span>' :
+              '<input class="input" type="datetime-local" name="at_' + sl.platform + '" value="' + esc(toLocalInput(sl.scheduled_at)) + '" aria-label="' + esc(sl.label) + ' date and time">') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<label class="check-row"><input type="checkbox" name="markScheduled"> Already scheduled in each platform’s own tool (status becomes SCHEDULED)</label></form>';
+      var foot = m.root.querySelector('.modal-foot');
+      if (!foot) { foot = document.createElement('div'); foot.className = 'modal-foot'; m.root.querySelector('.modal').appendChild(foot); }
+      foot.innerHTML = '<button type="button" class="btn btn-soft" data-close>Cancel</button><button type="button" class="btn btn-primary" data-plan-save>' + icon('calendar', 15) + ' Save schedule</button>';
+      var form = m.root.querySelector('#planForm');
+      m.root.querySelector('[data-resuggest]').addEventListener('click', function () { load(form.elements.from.value); });
+      var save = foot.querySelector('[data-plan-save]');
+      save.addEventListener('click', function () {
+        clearErrors(form);
+        var slots = [], bad = '';
+        s.slots.forEach(function (sl) {
+          var inc = form.elements['inc_' + sl.platform];
+          if (!inc || inc.disabled || !inc.checked) return;
+          var at = form.elements['at_' + sl.platform].value;
+          if (!at && !bad) bad = sl.label + ': choose a date and time.';
+          slots.push({ platform: sl.platform, scheduled_at: at });
+        });
+        if (!slots.length) bad = 'Include at least one platform.';
+        if (bad) { formError(form, bad); return; }
+        setBusy(save, true);
+        apiFull('scheduleEpisode', episodeId, { slots: slots, markScheduled: form.elements.markScheduled.checked }).then(function (res) {
+          m.close(); toast(res.message, res.data.warnings.length ? 'info' : 'success'); done();
+        }).catch(function (err) { setBusy(save, false); formError(form, err.message); });
+      });
+    };
+    load('');
+  }
+
+  /* =============================================================================
+   * VIEW: ANALYTICS (Phase 4: entry, CSV import, trends, weekly report)
+   * ===========================================================================*/
+  var anState = { gran: 'week' };
+  var AN_METRICS = [['views', 'Views'], ['likes', 'Likes'], ['comments', 'Comments'], ['shares', 'Shares'], ['followers', 'Followers']];
+  function mval(m) { return m && m.count ? fmtNum(m.sum) : '—'; }
+  function pct(v) { return v === null || v === undefined || v === '' ? '—' : v + '%'; }
+
+  function renderAnalytics(token) {
+    setView(pageHead('Analytics', 'Performance across platforms') + skeleton(6));
+    var periods = anState.gran === 'week' ? 8 : 6;
+    Promise.all([api('getAnalyticsData'), api('getAnalyticsTrends', { granularity: anState.gran, periods: periods })]).then(function (all) {
+      if (!isCurrent(token)) return;
+      var a = all[0], tr = all[1];
+      var actions = '<button type="button" class="btn btn-soft" data-an="report">' + icon('send', 15) + ' Weekly report</button>' +
+        '<button type="button" class="btn btn-soft" data-an="import">' + icon('upload', 15) + ' Import CSV</button>' +
+        '<button type="button" class="btn btn-soft" data-an="youtube">' + icon('refresh', 15) + ' Sync YouTube</button>' +
+        '<button type="button" class="btn btn-primary" data-an="add">' + icon('plus', 15) + ' Add snapshot</button>';
+      var head = pageHead('Analytics', a.hasData ? 'Latest snapshot of each episode per platform · last recorded ' + fmtDateTime(a.lastRecordedAt) : 'Performance across platforms', actions);
+      if (!a.hasData) {
+        setView(head + '<section class="card">' + empty('chart', 'No analytics data yet',
+          'Record what each platform shows (views, likes, comments, shares) with “Add snapshot”, or import a CSV. Counters are cumulative totals; gains per week are calculated from the difference between snapshots. Nothing is estimated.',
+          '<button type="button" class="btn btn-primary" data-an="add">' + icon('plus', 15) + ' Add first snapshot</button>') + '</section>');
+        bindAnalytics();
+        return;
+      }
+      var t = a.totals;
+      var metric = function (ic, m, label) {
+        return '<div class="stat"><div class="stat-icon">' + icon(ic, 18) + '</div><div class="stat-value">' + mval(m) +
+          '</div><div class="stat-label">' + esc(label) + (m.count && m.count < a.pairCount ? ' · ' + m.count + '/' + a.pairCount + ' recorded' : '') + '</div></div>';
+      };
+      var html = head + '<section class="stats">' +
+        metric('eye', t.views, 'Views') + metric('star', t.likes, 'Likes') + metric('send', t.comments, 'Comments') +
+        metric('refresh', t.shares, 'Shares') + metric('layers', t.followers, 'Followers gained') +
+        '<div class="stat accent"><div class="stat-icon">' + icon('chart', 18) + '</div><div class="stat-value">' + pct(a.engagementRate) +
+        '</div><div class="stat-label">Engagement rate' + (a.engagementRate === null ? ' · incomplete data' : '') + '</div></div></section>';
+
+      html += '<section class="card" style="margin-bottom:18px">' + trendsHtml(tr) + '</section>';
+
+      var platforms = App.boot.enums.PLATFORM.map(function (p) { return a.byPlatform[p]; });
+      var maxViews = Math.max.apply(null, platforms.map(function (p) { return p.metrics.views.sum; }).concat([1]));
+      html += '<div class="grid grid-2"><section class="card"><div class="section-title">Platform comparison <small>views, latest snapshots</small></div><div class="bars">' +
+        platforms.map(function (p) {
+          return '<div class="bar-row"><span class="bar-label">' + esc(p.label) + '</span><div class="bar-track">' +
+            (p.metrics.views.sum > 0 ? '<div class="bar-fill" style="width:' + (p.metrics.views.sum / maxViews * 100) + '%"></div>' : '') + '</div><span class="bar-value">' + mval(p.metrics.views) + '</span></div>';
+        }).join('') + '</div>' +
+        '<div class="table-wrap" style="margin-top:18px"><table class="table stack-mobile"><thead><tr><th>Platform</th><th class="right">Likes</th><th class="right">Comments</th><th class="right">Shares</th><th class="right">Eng.</th></tr></thead><tbody>' +
+        platforms.map(function (p) {
+          var m = p.metrics;
+          return '<tr><td class="title-cell" data-label="Platform">' + esc(p.label) + '<span class="sub">' + p.episodes + ' episode(s)</span></td>' +
+            '<td class="right" data-label="Likes">' + mval(m.likes) + '</td><td class="right" data-label="Comments">' + mval(m.comments) + '</td>' +
+            '<td class="right" data-label="Shares">' + mval(m.shares) + '</td><td class="right" data-label="Engagement">' + pct(p.engagementRate) + '</td></tr>';
+        }).join('') + '</tbody></table></div></section>' +
+        '<section class="card"><div class="section-title">Episode ranking <small>by views · click for history</small></div>' +
+        (a.topEpisodes.length ? '<div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>#</th><th>Episode</th><th class="right">Views</th><th class="right">Eng.</th></tr></thead><tbody>' +
+          a.topEpisodes.map(function (e, i) {
+            return '<tr class="clickable" tabindex="0" data-ep-an="' + esc(e.episode_id) + '"><td class="num" data-label="Rank">' + (i + 1) + '</td><td class="title-cell" data-label="Episode">#' + esc(e.episode_number) + ' ' + esc(e.title) +
+              '<span class="sub">' + e.platforms.map(function (p) { return PLATFORM_SHORT[p]; }).join(' · ') + '</span></td>' +
+              '<td class="right strong" data-label="Views">' + fmtNum(e.metrics.views.sum) + '</td><td class="right" data-label="Engagement">' + pct(e.engagementRate) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : empty('chart', 'No view counts recorded', '', '', true)) +
+        '<p class="small muted" style="margin-bottom:0">' + a.snapshotCount + ' snapshot(s) recorded. Engagement = (likes + comments + shares) ÷ views, shown only when all four were recorded.</p></section></div>';
+      setView(html);
+      bindAnalytics();
+    }).catch(function (err) { if (isCurrent(token)) setView(pageHead('Analytics') + errorCard(err.message, 'analytics')); });
+  }
+
+  /** Gains per week/month: SVG column chart + table. */
+  function trendsHtml(tr) {
+    var ps = tr.periods;
+    var label = function (p) { return tr.granularity === 'week' ? fmtDate(p.start).replace(/^[A-Za-z]+, /, '').replace(/ \d{4}$/, '') : p.label; };
+    var max = Math.max.apply(null, ps.map(function (p) { return p.totals.views.sum; }).concat([1]));
+    var W = 640, H = 200, padB = 28, padT = 18, n = ps.length, slot = W / n, bw = Math.min(46, slot * 0.6);
+    var svg = '<svg class="trend-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Views gained per ' + tr.granularity + '">' +
+      '<line x1="0" y1="' + (H - padB) + '" x2="' + W + '" y2="' + (H - padB) + '" class="axis"/>' +
+      ps.map(function (p, i) {
+        var has = p.totals.views.count > 0;
+        var h = has ? Math.max(2, (p.totals.views.sum / max) * (H - padB - padT)) : 0;
+        var x = i * slot + (slot - bw) / 2, y = H - padB - h;
+        return '<g><title>' + esc(label(p)) + ': ' + (has ? fmtNum(p.totals.views.sum) + ' views gained' : 'no data') + '</title>' +
+          (has ? '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + h + '" rx="5" class="' + (i === n - 1 ? 'bar now' : 'bar') + '"/>' +
+            '<text x="' + (x + bw / 2) + '" y="' + (y - 5) + '" class="val">' + esc(fmtNum(p.totals.views.sum)) + '</text>'
+            : '<text x="' + (x + bw / 2) + '" y="' + (H - padB - 6) + '" class="nodata">—</text>') +
+          '<text x="' + (x + bw / 2) + '" y="' + (H - 9) + '" class="lbl' + ((n - 1 - i) % 2 ? ' alt' : '') + '">' + esc(label(p)) + '</text></g>';
+      }).join('') + '</svg>';
+    var rows = ps.slice().reverse().map(function (p) {
+      return '<tr><td data-label="Period">' + esc(tr.granularity === 'week' ? fmtDate(p.start) + ' – ' + fmtDate(p.end) : p.label) + '</td>' +
+        AN_METRICS.slice(0, 4).map(function (m) { return '<td class="right" data-label="' + m[1] + '">' + mval(p.totals[m[0]]) + '</td>'; }).join('') +
+        '<td class="right" data-label="Engagement">' + pct(p.engagementRate) + '</td><td class="right" data-label="Published">' + p.publishedCount + '</td>' +
+        '<td class="right" data-label="Unknown">' + (p.incomplete ? '<span class="badge b-neutral" title="Pairs with a snapshot in this period but no earlier one: their gain is unknown and left out.">' + p.incomplete + '</span>' : '0') + '</td></tr>';
+    }).join('');
+    return '<div class="section-head"><div class="section-title mb-0">' + icon('chart', 16) + ' Gains per ' + tr.granularity + ' <small>difference between snapshots</small></div>' +
+      '<div class="tabs" role="tablist" aria-label="Period">' + [['week', 'Weekly'], ['month', 'Monthly']].map(function (t) {
+        return '<button type="button" class="tab" role="tab" data-gran="' + t[0] + '" aria-selected="' + (tr.granularity === t[0]) + '">' + t[1] + '</button>';
+      }).join('') + '</div></div>' + svg +
+      '<details class="trend-details"><summary>Table</summary><div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>Period</th><th class="right">Views</th><th class="right">Likes</th><th class="right">Comments</th><th class="right">Shares</th><th class="right">Eng.</th><th class="right">Published</th><th class="right">Unknown</th></tr></thead><tbody>' +
+      rows + '</tbody></table></div></details>' +
+      '<p class="small muted mb-0">A gain is the latest snapshot in the period minus the last snapshot before it. A video published inside the period counts from 0. Pairs with no earlier snapshot are left out (“Unknown”), never guessed.</p>';
+  }
+
+  function bindAnalytics() {
+    var reload = function () { navigate('analytics'); };
+    $$('[data-an]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-an');
+        if (act === 'add') openSnapshotForm(null, null, reload);
+        if (act === 'import') openCsvImport(reload);
+        if (act === 'report') openWeeklyReport();
+        if (act === 'youtube') openYouTubeSync(reload);
+      });
+    });
+    $$('[data-gran]').forEach(function (b) {
+      b.addEventListener('click', function () { anState.gran = b.getAttribute('data-gran'); reload(); });
+    });
+    $$('[data-ep-an]').forEach(function (row) {
+      var open = function () { openEpisodeAnalytics(row.getAttribute('data-ep-an'), reload); };
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') open(); });
+    });
+  }
+
+  /** Current Jakarta wall-clock time for a datetime-local input. */
+  function nowLocalInput() {
+    return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
+  }
+
+  /** Manual snapshot form. */
+  function openSnapshotForm(presetEpisodeId, presetPlatform, onSaved) {
+    var episodesPromise = App.cache.episodes ? Promise.resolve(App.cache.episodes) : api('getEpisodes').then(function (d) { App.cache.episodes = d.episodes; return d.episodes; });
+    episodesPromise.then(function (episodes) {
+      if (!episodes.length) { toast('Create an episode first.', 'error'); return; }
+      var num = function (name, label, hint) { return field({ name: name, label: label, type: 'text', hint: hint, placeholder: '—' }); };
+      var body = '<form id="snapForm" novalidate><div class="form-error" role="alert"></div>' +
+        '<p class="small muted mt-0">Type the totals the platform shows right now (cumulative). Leave a metric empty if you do not have it: it is stored as missing, never as 0.</p><div class="form-grid">' +
+        field({ name: 'episode_id', label: 'Episode', type: 'select', value: presetEpisodeId || '', options: episodes.map(function (e) { return { value: e.episode_id, label: '#' + e.episode_number + ' ' + e.title }; }), required: true }) +
+        field({ name: 'platform', label: 'Platform', type: 'select', value: presetPlatform || '', options: App.boot.enums.PLATFORM.map(function (p) { return { value: p, label: platformLabel(p) }; }), required: true }) +
+        field({ name: 'recorded_at', label: 'Recorded at (WIB)', type: 'datetime-local', value: nowLocalInput(), required: true, hint: 'When you read the numbers. Not in the future.' }) +
+        num('views', 'Views') + num('likes', 'Likes') + num('comments', 'Comments') + num('shares', 'Shares') +
+        num('followers', 'Followers gained', 'From this video, if the platform shows it.') +
+        num('watch_time', 'Watch time (hours)') + num('retention', 'Average retention (%)', '0–100') +
+        '</div></form>';
+      var m = openModal({ title: 'Add analytics snapshot', size: 'lg', body: body,
+        footer: '<button type="button" class="btn btn-soft" data-close>Cancel</button><button type="button" class="btn btn-primary" data-save>Save snapshot</button>' });
+      var form = m.root.querySelector('#snapForm'), save = m.root.querySelector('[data-save]');
+      var submit = function (ev) {
+        if (ev) ev.preventDefault();
+        clearErrors(form);
+        var v = formValues(form);
+        if (!v.recorded_at) return fieldError(form, 'recorded_at', 'Required.');
+        var keys = ['views', 'likes', 'comments', 'shares', 'followers', 'watch_time', 'retention'];
+        if (!keys.some(function (k) { return String(v[k] || '').trim(); })) return formError(form, 'Enter at least one metric.');
+        setBusy(save, true);
+        apiFull('saveAnalytics', v).then(function (res) {
+          m.close();
+          toast(res.message, res.data.warnings && res.data.warnings.length ? 'error' : 'success');
+          if (onSaved) onSaved(res.data);
+        }).catch(function (err) { setBusy(save, false); formError(form, err.message); });
+      };
+      save.addEventListener('click', submit);
+      form.addEventListener('submit', submit);
+    }).catch(function (err) { toast(err.message, 'error'); });
+  }
+
+  var CSV_TEMPLATE = 'episode_number,platform,recorded_at,views,likes,comments,shares,followers,watch_time,retention\n';
+
+  /** CSV import: check first (dry run), then import. The file is read in the browser and sent as text. */
+  function openCsvImport(onDone) {
+    var body = '<p class="small muted mt-0">Columns (header row, any order): <code>episode_number</code> (or <code>episode_id</code>), <code>platform</code>, <code>recorded_at</code> (yyyy-MM-dd, yyyy-MM-dd HH:mm or dd/MM/yyyy), and any of <code>views, likes, comments, shares, followers, watch_time, retention</code>. Comma or semicolon separated. Rows already recorded are skipped.</p>' +
+      '<div class="inline-actions" style="margin-bottom:10px"><label class="btn btn-soft btn-sm">' + icon('upload', 14) + ' Choose file<input type="file" accept=".csv,text/csv,text/plain" hidden data-file></label>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-template>' + icon('download', 14) + ' Template</button><span class="small muted" data-fname></span></div>' +
+      '<div class="field full"><label for="csvText">CSV text</label><textarea class="textarea mono" id="csvText" rows="7" placeholder="' + esc(CSV_TEMPLATE.trim()) + '"></textarea></div>' +
+      '<div data-result></div>';
+    var m = openModal({ title: 'Import analytics CSV', size: 'lg', body: body,
+      footer: '<button type="button" class="btn btn-soft" data-close>Close</button><button type="button" class="btn btn-secondary" data-check>' + icon('eye', 15) + ' Check</button><button type="button" class="btn btn-primary" data-import disabled>Import</button>' });
+    var ta = m.root.querySelector('#csvText'), out = m.root.querySelector('[data-result]');
+    var check = m.root.querySelector('[data-check]'), imp = m.root.querySelector('[data-import]');
+    var checked = null;
+    ta.addEventListener('input', function () { checked = null; imp.disabled = true; imp.textContent = 'Import'; out.innerHTML = ''; });
+    m.root.querySelector('[data-file]').addEventListener('change', function (ev) {
+      var f = ev.target.files[0];
+      if (!f) return;
+      if (f.size > 1000000) { toast('The file is larger than 1 MB. Split it into smaller files.', 'error'); return; }
+      var r = new FileReader();
+      r.onload = function () { ta.value = String(r.result); m.root.querySelector('[data-fname]').textContent = f.name; ta.dispatchEvent(new Event('input')); };
+      r.readAsText(f);
+    });
+    m.root.querySelector('[data-template]').addEventListener('click', function () {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([CSV_TEMPLATE], { type: 'text/csv' }));
+      a.download = 'sciplora_analytics_template.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+    var show = function (d) {
+      var probs = d.rows.filter(function (r) { return r.status !== 'ok'; });
+      out.innerHTML = '<div class="csv-summary"><span class="badge b-success">' + d.valid + ' ready</span>' +
+        (d.duplicates ? '<span class="badge b-neutral">' + d.duplicates + ' duplicate</span>' : '') +
+        (d.errors ? '<span class="badge b-danger">' + d.errors + ' with errors</span>' : '') +
+        '<span class="small muted">' + d.total + ' row(s) · columns: ' + esc(d.columns.join(', ')) + '</span></div>' +
+        (probs.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Line</th><th>Status</th><th>Message</th></tr></thead><tbody>' +
+          probs.slice(0, 50).map(function (r) {
+            return '<tr><td class="num">' + r.line + '</td><td><span class="badge ' + (r.status === 'error' ? 'b-danger">Error' : 'b-neutral">Duplicate') + '</span></td><td class="small">' + esc(r.message) + '</td></tr>';
+          }).join('') + '</tbody></table></div>' + (probs.length > 50 ? '<p class="small muted">First 50 of ' + probs.length + ' problems shown.</p>' : '') : '');
+    };
+    check.addEventListener('click', function () {
+      if (!ta.value.trim()) { toast('Paste CSV text or choose a file first.', 'error'); return; }
+      setBusy(check, true);
+      var sent = ta.value;
+      apiFull('importAnalyticsCsv', sent, { dryRun: true }).then(function (res) {
+        setBusy(check, false);
+        if (sent !== ta.value) return;
+        checked = sent;
+        show(res.data);
+        imp.disabled = res.data.valid === 0;
+        imp.textContent = res.data.valid ? 'Import ' + res.data.valid + ' row(s)' : 'Nothing to import';
+      }).catch(function (err) { setBusy(check, false); out.innerHTML = '<div class="form-error show" role="alert">' + esc(err.message) + '</div>'; });
+    });
+    imp.addEventListener('click', function () {
+      if (checked === null || checked !== ta.value) return;
+      setBusy(imp, true);
+      apiFull('importAnalyticsCsv', checked, { dryRun: false }).then(function (res) {
+        m.close();
+        toast(res.message, 'success');
+        if (onDone) onDone(res.data);
+      }).catch(function (err) { setBusy(imp, false); out.innerHTML = '<div class="form-error show" role="alert">' + esc(err.message) + '</div>'; });
+    });
+  }
+
+  /**
+   * Adds the channel's Shorts as episodes and saves today's numbers. The server
+   * records a few per call, so this repeats until none are left.
+   * @param {Object=} opts { add: [videoId] }
+   * @return {Promise<{added, linked, saved, held}>} totals
+   */
+  function refreshYouTube(opts, onStep) {
+    var sum = { added: 0, linked: 0, saved: 0, held: [] };
+    var step = function () {
+      return api('refreshYouTube', opts || {}).then(function (d) {
+        ['added', 'linked', 'saved'].forEach(function (k) { sum[k] += d[k]; });
+        sum.held = App.ytHeld = d.held;
+        if (onStep) onStep(d);
+        return d.remaining && (d.added || d.linked) ? step() : sum;
+      });
+    };
+    return step();
+  }
+
+  function youTubeSummary(sum) {
+    var parts = [];
+    if (sum.added) parts.push(sum.added + ' Short(s) added as episodes');
+    if (sum.linked) parts.push(sum.linked + ' Short(s) linked to existing episodes');
+    if (sum.saved) parts.push(sum.saved + ' snapshot(s) saved');
+    return parts.length ? 'YouTube: ' + parts.join(', ') + '.' : 'YouTube is up to date.';
+  }
+
+  /** Redraws the current page after new data, unless the user is in a dialog, a field or Settings. */
+  function redrawAfterYouTube() {
+    var el = document.activeElement;
+    if (modalStack.length || App.view === 'settings' || (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName))) return;
+    navigate(App.view);
+  }
+
+  /** Runs in the background when the dashboard opens. Silent when there is nothing to tell. */
+  function autoRefreshYouTube() {
+    refreshYouTube({}, function (d) {
+      if (d.remaining) toast('Adding Shorts from YouTube: ' + d.remaining + ' to go…');
+      if (d.added || d.linked || d.saved) redrawAfterYouTube();
+    }).then(function (sum) {
+      if (sum.added || sum.linked || sum.saved) toast(youTubeSummary(sum), 'success');
+      if (sum.held.length) toast(sum.held.length + ' new Short(s) need your choice: open Analytics, then Sync YouTube.', 'error');
+    }).catch(function (err) { toast('YouTube update: ' + err.message, 'error'); });
+  }
+
+  /**
+   * Phase 5: YouTube sync (read-only). Connect a channel once, then check the
+   * numbers and save them. The server reads YouTube again when saving; numbers
+   * shown here are never sent back.
+   */
+  function openYouTubeSync(onDone) {
+    var m = openModal({ title: 'Sync YouTube', size: 'lg', body: '<div data-yt>' + skeleton(0) + '</div>',
+      footer: '<button type="button" class="btn btn-soft" data-close>Close</button><span data-yt-foot class="inline-actions"></span>' });
+    var box = m.root.querySelector('[data-yt]'), foot = m.root.querySelector('[data-yt-foot]');
+    var draw = function (html, footHtml) { box.innerHTML = html; foot.innerHTML = footHtml || ''; };
+    var on = function (sel, fn) { var b = m.root.querySelector(sel); if (b) b.addEventListener('click', function () { fn(b); }); };
+    var errBox = function (msg) { return '<div class="form-error show" role="alert">' + esc(msg) + '</div>'; };
+    var note = '<p class="small muted mt-0">Read-only: the dashboard can read your numbers but cannot upload, change or delete anything on YouTube.</p>';
+    var publicNote = '<p class="small muted">Public statistics: only views, likes and comments can be read. Shares, subscribers, watch time and retention stay empty, and without shares no engagement rate is calculated. To record them, add a full snapshot from YouTube Studio after the sync.</p>';
+
+    var resultTable = function (d) {
+      var cell = function (v, label) { return '<td class="num right" data-label="' + label + '">' + (v === '' || v === null || v === undefined ? '—' : fmtNum(v)) + '</td>'; };
+      var badge = { ok: 'b-success">Ready', skipped: 'b-neutral">Skipped', error: 'b-danger">Problem' };
+      return d.warnings.map(errBox).join('') + '<div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>Episode</th><th>Status</th><th class="right">Views</th><th class="right">Likes</th><th class="right">Comments</th><th class="right">Shares</th></tr></thead><tbody>' +
+        d.rows.map(function (r) {
+          var s = r.snapshot || {};
+          return '<tr><td data-label="Episode"><div>#' + esc(r.episode_number) + ' ' + esc(r.title) + (r.message ? '<div class="small muted">' + esc(r.message) + '</div>' : '') + '</div></td>' +
+            '<td data-label="Status"><span class="badge ' + badge[r.status] + '</span></td>' + cell(s.views, 'Views') + cell(s.likes, 'Likes') + cell(s.comments, 'Comments') + cell(s.shares, 'Shares') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    };
+
+    var showChannels = function (d) {
+      draw(note + '<p>Is this the SciPlora channel?</p>' + (d.publicOnly ? publicNote : '') + d.channels.map(function (c) {
+        return '<div class="section-head"><div><strong>' + esc(c.title) + '</strong>' + (c.handle ? ' <span class="small muted">' + esc(c.handle) + '</span>' : '') +
+          '</div><button type="button" class="btn btn-primary btn-sm" data-use="' + esc(c.id) + '">Use this channel</button></div>';
+      }).join('') + '<div data-out></div>');
+      $$('[data-use]', box).forEach(function (b) {
+        b.addEventListener('click', function () {
+          setBusy(b, true);
+          api('connectYouTube', b.getAttribute('data-use'), { publicOnly: d.publicOnly === true }).then(function (s) { showStatus(s); box.querySelector('[data-refresh]').click(); })
+            .catch(function (err) { setBusy(b, false); box.querySelector('[data-out]').innerHTML = errBox(err.message); });
+        });
+      });
+    };
+
+    var showStatus = function (s, doneText) {
+      if (!s.available) {
+        draw(note + empty('alert', 'YouTube is not enabled yet', 'Add the YouTube services to appsscript.json in the Apps Script project (README, section 9), then reload this page.', '', true));
+        return;
+      }
+      if (!s.channel) {
+        draw(note + '<p>Connect your channel once. Its public Shorts then appear as episodes, and their numbers are saved once a day.</p>' +
+          '<div class="field"><label for="yt-handle">Channel handle</label><input class="input" id="yt-handle" placeholder="@SciPlora" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+          '<div class="hint">Leave this empty if the channel belongs to the Google account that runs this dashboard.</div></div><div data-out></div>',
+          '<button type="button" class="btn btn-primary" data-find>Find channel</button>');
+        var handle = box.querySelector('#yt-handle');
+        handle.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); foot.querySelector('[data-find]').click(); } });
+        on('[data-find]', function (b) {
+          setBusy(b, true);
+          api('findYouTubeChannels', handle.value.trim()).then(showChannels).catch(function (err) { setBusy(b, false); box.querySelector('[data-out]').innerHTML = errBox(err.message); });
+        });
+        return;
+      }
+      draw(note + '<div class="auto-grid">' +
+        '<div class="auto-stat"><span class="label">Channel</span><strong>' + esc(s.channel.title) + '</strong></div>' +
+        '<div class="auto-stat"><span class="label">Published YouTube records</span><strong>' + esc(s.publishedCount) + '</strong></div>' +
+        '<div class="auto-stat"><span class="label">Last sync</span><strong>' + (s.lastSync ? esc(fmtDateTime(s.lastSync.at)) : 'Never') + '</strong></div></div>' +
+        (s.channel.publicOnly ? publicNote : '<p class="small muted">Views, likes and comments are current totals. Shares, subscribers, watch time and retention run a few days behind.</p>') +
+        '<p class="small muted">New Shorts and today\'s numbers are read when the dashboard opens. An episode that already has a YouTube snapshot today is skipped.</p>' +
+        '<div class="section-head"><strong>Shorts on the channel</strong><button type="button" class="btn btn-soft btn-sm" data-refresh>' + icon('refresh', 15) + ' Get new Shorts</button></div><div data-shorts></div><div data-out></div>',
+        '<button type="button" class="btn btn-ghost" data-off>Disconnect</button><button type="button" class="btn btn-secondary" data-check>' + icon('eye', 15) + ' Check numbers</button><button type="button" class="btn btn-primary" data-save disabled>Save</button>');
+      var out = box.querySelector('[data-out]'), save = foot.querySelector('[data-save]');
+      var shorts = box.querySelector('[data-shorts]');
+      var drawHeld = function (text) {
+        var held = App.ytHeld || [];
+        shorts.innerHTML = (text ? '<p class="small" role="status">' + esc(text) + '</p>' : '') + (held.length ?
+          '<p class="small muted">These Shorts may belong to an episode you planned. If so, mark that episode\'s YouTube record as published with the link. If not, add the Short as a new episode.</p>' +
+          held.map(function (v) {
+            return '<div class="section-head"><a href="' + esc(v.url) + '" target="_blank" rel="noopener noreferrer">' + esc(v.title) + '</a>' +
+              '<button type="button" class="btn btn-soft btn-sm" data-add="' + esc(v.video_id) + '">Add as new episode</button></div>';
+          }).join('') : '');
+        $$('[data-add]', shorts).forEach(function (b) { b.addEventListener('click', function () { run(b, { add: [b.getAttribute('data-add')] }); }); });
+      };
+      var run = function (b, o) {
+        setBusy(b, true);
+        refreshYouTube(o, function (d) {
+          if (d.remaining) drawHeld(d.remaining + ' Short(s) to go…');
+        }).then(function (sum) {
+          return api('getYouTubeStatus').then(function (st) {
+            if (onDone && (sum.added || sum.linked || sum.saved)) onDone();
+            showStatus(st, youTubeSummary(sum));
+          });
+        }).catch(function (err) { setBusy(b, false); shorts.innerHTML = errBox(err.message); });
+      };
+      drawHeld(doneText);
+      on('[data-refresh]', function (b) { run(b, {}); });
+      on('[data-check]', function (b) {
+        setBusy(b, true);
+        api('syncYouTubeAnalytics', { dryRun: true }).then(function (d) {
+          setBusy(b, false);
+          out.innerHTML = resultTable(d);
+          save.disabled = d.ready === 0;
+          save.textContent = d.ready ? 'Save ' + d.ready + ' snapshot(s)' : 'Nothing to save';
+        }).catch(function (err) { setBusy(b, false); save.disabled = true; out.innerHTML = errBox(err.message); });
+      });
+      on('[data-save]', function (b) {
+        setBusy(b, true);
+        apiFull('syncYouTubeAnalytics', { dryRun: false }).then(function (res) {
+          m.close();
+          toast(res.message, res.data.errors || res.data.warnings.length ? 'error' : 'success');
+          if (onDone) onDone();
+        }).catch(function (err) { setBusy(b, false); out.innerHTML = errBox(err.message); });
+      });
+      on('[data-off]', function () {
+        confirmDialog({ title: 'Disconnect YouTube?', confirmLabel: 'Disconnect', danger: true,
+          message: 'The dashboard forgets this channel. You can connect it again at any time.',
+          detail: 'Saved snapshots are kept.' }).then(function (y) {
+          if (!y) return;
+          apiFull('disconnectYouTube').then(function (res) { toast(res.message, 'success'); showStatus(res.data); })
+            .catch(function (err) { toast(err.message, 'error'); });
+        });
+      });
+    };
+
+    api('getYouTubeStatus').then(function (s) { showStatus(s); }).catch(function (err) { draw(errBox(err.message)); });
+  }
+
+  /** Snapshot history of one episode. */
+  function openEpisodeAnalytics(episodeId, onChanged) {
+    var m = openModal({ title: 'Episode analytics', size: 'lg', body: skeleton(0) });
+    api('getEpisodeAnalytics', episodeId).then(function (e) {
+      m.root.querySelector('h2').textContent = '#' + e.episode_number + ' ' + e.title;
+      var plats = App.boot.enums.PLATFORM.map(function (p) { return [p, e.platforms[p]]; });
+      var cell = function (v) { return v === '' || v === null || v === undefined ? '—' : fmtNum(v); };
+      var body = '<div class="auto-grid">' + plats.map(function (x) {
+        var l = x[1].latest;
+        return '<div class="auto-stat"><span class="label">' + esc(x[1].label) + '</span><strong>' + (l ? cell(l.views) + ' views' : 'No data') + '</strong>' +
+          '<span class="small muted">' + (l ? 'Eng. ' + pct(l.engagement_rate) + ' · ' + esc(fmtDateTime(l.recorded_at)) : '') + '</span></div>';
+      }).join('') + '</div>';
+      body += e.snapshotCount ? plats.filter(function (x) { return x[1].snapshots.length; }).map(function (x) {
+        return '<div class="section-title" style="margin-top:14px">' + esc(x[1].label) + ' <small>' + x[1].snapshots.length + ' snapshot(s)</small></div>' +
+          '<div class="table-wrap"><table class="table stack-mobile"><thead><tr><th>Recorded</th><th class="right">Views</th><th class="right">Likes</th><th class="right">Comments</th><th class="right">Shares</th><th class="right">Eng.</th></tr></thead><tbody>' +
+          x[1].snapshots.slice().reverse().map(function (s) {
+            return '<tr><td data-label="Recorded">' + esc(fmtDateTime(s.recorded_at)) + '</td><td class="right" data-label="Views">' + cell(s.views) + '</td><td class="right" data-label="Likes">' + cell(s.likes) +
+              '</td><td class="right" data-label="Comments">' + cell(s.comments) + '</td><td class="right" data-label="Shares">' + cell(s.shares) + '</td><td class="right" data-label="Engagement">' + pct(s.engagement_rate) + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+      }).join('') : empty('chart', 'No snapshots yet', 'Add the numbers each platform shows for this episode.', '', true);
+      body += '<p class="small muted mb-0">Snapshots are history: they are never edited or deleted. If a number was wrong, add a new snapshot with the correct value.</p>';
+      m.root.querySelector('.modal-body').innerHTML = body;
+      var foot = document.createElement('div');
+      foot.className = 'modal-foot';
+      foot.innerHTML = '<button type="button" class="btn btn-soft" data-close>Close</button><button type="button" class="btn btn-primary" data-add>' + icon('plus', 15) + ' Add snapshot</button>';
+      m.root.querySelector('.modal').appendChild(foot);
+      foot.querySelector('[data-add]').addEventListener('click', function () {
+        m.close();
+        openSnapshotForm(e.episode_id, null, function () { if (onChanged) onChanged(); openEpisodeAnalytics(e.episode_id, onChanged); });
+      });
+    }).catch(function (err) { m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>'; });
+  }
+
+  /**
+   * Shows server-built email HTML inside the page. A nested srcdoc iframe stays blank in the
+   * Apps Script sandbox, so the HTML is parsed inertly, cleaned and attached to the box.
+   * The server escapes all values; the cleaning is a second guard.
+   */
+  function showEmailHtml(box, html) {
+    var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    $$('script, style, link, meta, base, iframe, object, embed, form, svg', doc).forEach(function (n) { n.parentNode.removeChild(n); });
+    $$('*', doc.body).forEach(function (n) {
+      Array.prototype.slice.call(n.attributes).forEach(function (at) {
+        if (/^on/i.test(at.name)) n.removeAttribute(at.name);
+      });
+      if (n.hasAttribute('href')) {
+        if (/^https?:\/\//i.test(n.getAttribute('href'))) { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener'); }
+        else n.removeAttribute('href');
+      }
+    });
+    box.innerHTML = '';
+    while (doc.body.firstChild) box.appendChild(document.adoptNode(doc.body.firstChild));
+  }
+
+  /** Weekly report preview with a manual send. */
+  function openWeeklyReport() {
+    var m = openModal({ title: 'Weekly report', size: 'lg', body: skeleton(0) });
+    api('previewWeeklyReport').then(function (r) {
+      m.root.querySelector('.modal-body').innerHTML =
+        '<p class="mt-0"><strong>Week ' + esc(fmtDate(r.week.start)) + ' – ' + esc(fmtDate(r.week.end)) + '</strong> · recipient ' + esc(r.recipient || '— none —') +
+        (r.alreadySent ? ' · <span class="badge b-success">already emailed</span>' : '') + '</p>' +
+        '<p class="small muted">Subject: ' + esc(r.email.subject) + '</p><div class="report-frame" role="region" aria-label="Weekly report preview" tabindex="0"></div>' +
+        '<p class="small muted mb-0">Nothing is sent from this preview. With the Monday trigger on, the report is emailed once per week.</p>';
+      showEmailHtml(m.root.querySelector('.report-frame'), r.email.html);
+      var foot = document.createElement('div');
+      foot.className = 'modal-foot';
+      foot.innerHTML = '<button type="button" class="btn btn-soft" data-close>Close</button><button type="button" class="btn btn-primary" data-send>' + icon('send', 15) + (r.alreadySent ? ' Send again' : ' Send now') + '</button>';
+      m.root.querySelector('.modal').appendChild(foot);
+      var send = foot.querySelector('[data-send]');
+      send.addEventListener('click', function () {
+        confirmDialog({ title: r.alreadySent ? 'Send the report again?' : 'Send the weekly report now?', confirmLabel: 'Send',
+          message: 'The report for ' + fmtDate(r.week.start) + ' – ' + fmtDate(r.week.end) + ' is emailed to ' + (r.recipient || 'the notification recipient') + '.',
+          detail: r.alreadySent ? 'This week was already emailed; this sends a second copy.' : 'The Monday trigger will not send this week again.' }).then(function (y) {
+          if (!y) return;
+          setBusy(send, true);
+          apiFull('runWeeklyReport', { force: !!r.alreadySent }).then(function (res) { m.close(); toast(res.message, 'success'); })
+            .catch(function (err) { setBusy(send, false); toast(err.message, 'error'); });
+        });
+      });
+    }).catch(function (err) { m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>'; });
+  }
+
+  /* =============================================================================
+   * VIEW: SETTINGS
+   * ===========================================================================*/
+  function renderSettings(token) {
+    setView(pageHead('Settings', 'Brand, publishing and platform preferences') + skeleton(0));
+    Promise.all([api('getSettings'), api('getAutomationStatus')]).then(function (all) {
+      if (!isCurrent(token)) return;
+      var d = all[0];
+      var html = pageHead('Settings', 'Each setting is validated on the server before it is saved.');
+      html += '<section class="card" id="automationCard" style="margin-bottom:18px">' + automationCard(all[1]) + '</section>';
+      html += '<section class="card" id="uploadCard" style="margin-bottom:18px">' + skeleton(0) + '</section>';
+      html += '<div class="grid grid-2" style="align-items:start">' + d.groups.filter(function (g) { return g.items.length; }).map(function (g) {
+        return '<section class="card"><div class="section-title">' + esc(g.label) + '</div>' + g.items.map(settingRow).join('') + '</section>';
+      }).join('') + '</div>';
+      setView(html);
+      bindSettings();
+      bindAutomationCard();
+      loadUploadCard();
+    }).catch(function (err) { if (isCurrent(token)) setView(pageHead('Settings') + errorCard(err.message, 'settings')); });
+  }
+
+  /* ---------- Phase 2: automation status, triggers and reminder ---------- */
+  function automationCard(a) {
+    var last = a.lastDailyRun, lw = a.lastWeeklyReport;
+    var hh = function (h) { return ('0' + h).slice(-2) + ':00'; };
+    var stat = function (label, value, sub) {
+      return '<div class="auto-stat"><span class="label">' + esc(label) + '</span><strong>' + value + '</strong>' + (sub ? '<span class="small muted">' + sub + '</span>' : '') + '</div>';
+    };
+    var onOff = function (on) { return on ? '<span class="badge b-success">ON</span>' : '<span class="badge b-neutral">OFF</span>'; };
+    return '<div class="section-head"><div class="section-title mb-0">' + icon('bell', 16) + ' Automation</div></div>' +
+      '<div class="auto-grid">' +
+      stat('Recipient', esc(a.recipient || '— none —'), 'Notification email, or the script owner.') +
+      stat('Email quota left today', a.mailQuotaRemaining === null ? '—' : esc(a.mailQuotaRemaining), 'Free MailApp quota.') +
+      '</div>' +
+      '<div class="auto-block"><div class="section-head"><div class="section-title mb-0">Daily publishing reminder</div>' + onOff(a.dailyInstalled) + '</div>' +
+      '<div class="auto-grid">' +
+      stat('Daily trigger', a.dailyInstalled ? 'Every day ~' + hh(a.dailyHour) + ' WIB' : 'Not installed', 'Hour comes from “Daily Reminder Hour”.') +
+      stat('Last run', last ? esc(fmtDateTime(last.at)) : 'Never', last ? esc(last.reason) : 'Runs after the trigger is installed.') +
+      '</div><p class="small muted">Checks publications scheduled for today (video, caption, record completeness) and emails once per publication. Nothing is posted to any platform.</p>' +
+      '<div class="inline-actions">' +
+      '<button type="button" class="btn btn-soft btn-sm" data-auto="preview">' + icon('eye', 14) + ' Preview today\'s reminder</button>' +
+      '<button type="button" class="btn btn-soft btn-sm" data-auto="send">' + icon('send', 14) + ' Send today\'s reminder now</button>' +
+      (a.dailyInstalled
+        ? '<button type="button" class="btn btn-ghost btn-sm" data-auto="install">' + icon('refresh', 14) + ' Reinstall trigger</button><button type="button" class="btn btn-danger btn-sm" data-auto="off">Turn off</button>'
+        : '<button type="button" class="btn btn-primary btn-sm" data-auto="install">' + icon('bell', 14) + ' Turn on daily reminder</button>') +
+      '</div></div>' +
+      '<div class="auto-block"><div class="section-head"><div class="section-title mb-0">Monday performance report</div>' + onOff(a.weeklyInstalled) + '</div>' +
+      '<div class="auto-grid">' +
+      stat('Weekly trigger', a.weeklyInstalled ? 'Mondays ~' + hh(a.weeklyHour) + ' WIB' : 'Not installed', 'Hour comes from “Weekly Report Hour”.') +
+      stat('Last report', lw ? esc(fmtDateTime(lw.sentAt)) : 'Never', lw ? 'Week of ' + esc(fmtDate(lw.week)) : 'Covers the previous Monday–Sunday.') +
+      '</div><p class="small muted">Views gained, platform comparison, best episodes and what was published last week, from your recorded snapshots only. Emailed once per week.</p>' +
+      '<div class="inline-actions">' +
+      '<button type="button" class="btn btn-soft btn-sm" data-auto="wpreview">' + icon('eye', 14) + ' Preview report</button>' +
+      (a.weeklyInstalled
+        ? '<button type="button" class="btn btn-ghost btn-sm" data-auto="winstall">' + icon('refresh', 14) + ' Reinstall trigger</button><button type="button" class="btn btn-danger btn-sm" data-auto="woff">Turn off</button>'
+        : '<button type="button" class="btn btn-primary btn-sm" data-auto="winstall">' + icon('bell', 14) + ' Turn on weekly report</button>') +
+      '</div></div>';
+  }
+  /** YouTube upload permission and a private test upload. Loaded separately, so a problem here never blocks Settings. */
+  function loadUploadCard() {
+    api('getYouTubeUploadStatus').then(drawUploadCard).catch(function (err) {
+      var card = $('#uploadCard');
+      if (card) card.innerHTML = '<div class="form-error show" role="alert">' + esc(err.message) + '</div>';
+    });
+  }
+
+  function drawUploadCard(s) {
+    var card = $('#uploadCard');
+    if (!card) return;
+    var head = '<div class="section-head"><div class="section-title mb-0">' + icon('upload', 16) + ' YouTube upload</div>' +
+      (s.connected ? '<span class="badge b-success">ALLOWED</span>' : '<span class="badge b-neutral">OFF</span>') + '</div>';
+    var body;
+    if (!s.channel) {
+      body = '<p class="small muted">Connect the channel first: Analytics, then Sync YouTube.</p>';
+    } else if (!s.configured) {
+      body = '<p>Needs a one-time setup in Google Cloud (free). The steps are in README, section 8. You type the client ID and client secret in Script Properties yourself; never here.</p>' +
+        '<div class="field"><label for="yt-redirect">Authorized redirect URI</label><input class="input" id="yt-redirect" readonly value="' + esc(s.redirectUri) + '"><div class="hint">Copy this into the OAuth client.</div></div>' +
+        '<div class="inline-actions"><button type="button" class="btn btn-soft btn-sm" data-up="check">' + icon('refresh', 14) + ' Check again</button></div>';
+    } else if (!s.connected) {
+      body = '<p>Allow the dashboard to upload videos to <strong>' + esc(s.channel.title) + '</strong>. You choose the account and agree on Google\'s own page.</p>' +
+        '<div class="inline-actions" data-up-auth><button type="button" class="btn btn-primary btn-sm" data-up="auth">Allow uploads</button></div>';
+    } else {
+      body = '<p>Uploads to <strong>' + esc(s.connected.title) + '</strong> are allowed since ' + esc(fmtDateTime(s.connected.connectedAt)) + '.</p>' +
+        '<div class="field"><label for="yt-test">Test with one video</label><input class="input" id="yt-test" placeholder="https://drive.google.com/file/d/…" autocomplete="off">' +
+        '<div class="hint">Google Drive link, at most 50 MB. The video is uploaded as private: only you can see it. Delete it in YouTube Studio afterwards.</div></div>' +
+        '<div class="inline-actions" style="margin-top:12px"><button type="button" class="btn btn-primary btn-sm" data-up="test">' + icon('upload', 14) + ' Upload private test</button>' +
+        '<button type="button" class="btn btn-danger btn-sm" data-up="off">Remove permission</button></div>';
+    }
+    card.innerHTML = head + body + '<div data-up-out aria-live="polite" style="margin-top:12px"></div>';
+    var out = card.querySelector('[data-up-out]');
+    var fail = function (b) { return function (err) { setBusy(b, false); out.innerHTML = '<div class="form-error show" role="alert">' + esc(err.message) + '</div>'; }; };
+    $$('[data-up]', card).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-up');
+        out.innerHTML = '';
+        if (act === 'check') { setBusy(b, true); loadUploadCard(); }
+        if (act === 'auth') {
+          setBusy(b, true);
+          // A link the user clicks: browsers block pages that open after a server call.
+          api('startYouTubeUploadAuth').then(function (d) {
+            card.querySelector('[data-up-auth]').innerHTML = '<a class="btn btn-primary btn-sm" href="' + esc(d.url) + '" target="_blank" rel="noopener noreferrer">Open Google\'s permission page</a>' +
+              '<button type="button" class="btn btn-soft btn-sm" data-up-again>' + icon('refresh', 14) + ' Check again</button>';
+            out.innerHTML = '<p class="small muted">The link works for 10 minutes. Choose the account that owns ' + esc(s.channel.title) + ', then tick both YouTube permissions.</p>';
+            card.querySelector('[data-up-again]').addEventListener('click', function (ev) { setBusy(ev.currentTarget, true); loadUploadCard(); });
+          }).catch(fail(b));
+        }
+        if (act === 'test') {
+          setBusy(b, true);
+          out.innerHTML = '<p class="small muted">Uploading. This can take a minute; keep this page open.</p>';
+          apiFull('uploadYouTubeTestVideo', $('#yt-test').value.trim()).then(function (res) {
+            setBusy(b, false);
+            out.innerHTML = '<p>' + esc(res.message) + ' <a href="' + esc(res.data.studioUrl) + '" target="_blank" rel="noopener noreferrer">Open in YouTube Studio</a></p>';
+          }).catch(fail(b));
+        }
+        if (act === 'off') {
+          confirmDialog({ title: 'Remove the upload permission?', confirmLabel: 'Remove', danger: true,
+            message: 'The dashboard can no longer upload to this channel until you allow it again.',
+            detail: 'Videos that were already uploaded stay on YouTube. Reading numbers keeps working.' }).then(function (y) {
+            if (!y) return;
+            setBusy(b, true);
+            apiFull('disconnectYouTubeUpload').then(function (res) { toast(res.message, 'success'); drawUploadCard(res.data); }).catch(fail(b));
+          });
+        }
+      });
+    });
+  }
+
+  function bindAutomationCard() {
+    var card = $('#automationCard');
+    var redraw = function (status) { card.innerHTML = automationCard(status); bindAutomationCard(); };
+    $$('[data-auto]', card).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-auto');
+        if (act === 'preview') return openReminderPreview();
+        if (act === 'wpreview') return openWeeklyReport();
+        var run = function () {
+          var args = arguments;
+          setBusy(b, true);
+          apiFull.apply(null, args).then(function (res) {
+            toast(res.message, 'success');
+            if (res.data && res.data.dailyInstalled !== undefined) redraw(res.data);
+            else api('getAutomationStatus').then(redraw);
+          }).catch(function (err) { setBusy(b, false); toast(err.message, 'error'); });
+        };
+        if (act === 'install') return run('setupTriggers', 'daily');
+        if (act === 'winstall') return run('setupTriggers', 'weekly');
+        if (act === 'off') {
+          return confirmDialog({ title: 'Turn off the daily reminder?', confirmLabel: 'Turn off', danger: true,
+            message: 'The SciPlora daily trigger is removed. No reminder emails are sent until you turn it on again.',
+            detail: 'The weekly report trigger and other triggers in this project are not touched.' }).then(function (y) { if (y) run('removeTriggers', 'daily'); });
+        }
+        if (act === 'woff') {
+          return confirmDialog({ title: 'Turn off the weekly report?', confirmLabel: 'Turn off', danger: true,
+            message: 'The Monday report trigger is removed. No weekly reports are emailed until you turn it on again.',
+            detail: 'The daily reminder and other triggers in this project are not touched.' }).then(function (y) { if (y) run('removeTriggers', 'weekly'); });
+        }
+        if (act === 'send') {
+          return confirmDialog({ title: 'Send today\'s reminder now?', confirmLabel: 'Send',
+            message: 'An email goes to the notification recipient for publications scheduled today that were not announced yet.',
+            detail: 'Each publication is announced only once, so the morning trigger will not repeat them.' }).then(function (y) { if (y) run('runDailyJobs'); });
+        }
+      });
+    });
+  }
+  function openReminderPreview() {
+    var m = openModal({ title: 'Today\'s reminder (preview)', size: 'lg', body: skeleton(0) });
+    api('previewDailyReminder').then(function (r) {
+      var row = function (i, showChecks) {
+        return '<li><span class="platform-tag">' + PLATFORM_SHORT[i.platform] + '</span><div class="grow"><div class="line1">' + esc(timePart(i.scheduled_at) || '') + ' · #' + esc(i.episode_number) + ' ' + esc(i.title) + '</div>' +
+          '<div class="line2">' + esc(i.label) + ' · ' + esc(i.status) + (i.alreadyNotified ? ' · already announced' : '') + '</div>' +
+          (showChecks ? checkList(i.issues, i.warnings) : '') + '</div></li>';
+      };
+      m.root.querySelector('.modal-body').innerHTML =
+        '<p class="mt-0"><strong>' + esc(r.reason) + '</strong></p><p class="small muted">Date ' + esc(fmtDate(r.date)) + ' · recipient ' + esc(r.recipient || '— none —') + ' · nothing is sent from this preview.</p>' +
+        (r.today.length ? '<div class="section-title">Scheduled today</div><ul class="list">' + r.today.map(function (i) { return row(i, true); }).join('') + '</ul>' : empty('calendar', 'Nothing scheduled today', 'Publications with today\'s date appear here.', '', true)) +
+        (r.overdueTotal ? '<div class="section-title" style="margin-top:16px">Overdue (' + esc(r.overdueTotal) + ')</div><ul class="list">' + r.overdue.map(function (i) { return row(i, false); }).join('') + '</ul>' : '');
+    }).catch(function (err) { m.root.querySelector('.modal-body').innerHTML = '<p>' + esc(err.message) + '</p>'; });
+  }
+
+  function settingRow(s) {
+    var id = 'set_' + s.key;
+    var control;
+    var v = s.value;
+    if (s.readOnly) {
+      control = '<div class="input" style="display:flex;align-items:center;background:var(--color-neutral-tint);overflow-wrap:anywhere">' + esc(v === '' ? '—' : v) + '</div>';
+    } else if (s.type === 'multi') {
+      var arr = Array.isArray(v) ? v : [];
+      control = '<div class="chips" data-multi>' + s.options.map(function (o) {
+        return '<label class="chip"><input type="checkbox" value="' + esc(o) + '"' + (arr.indexOf(o) !== -1 ? ' checked' : '') + '> ' + esc(platformLabel(o)) + '</label>';
+      }).join('') + '</div>';
+    } else if (s.type === 'colors') {
+      var cols = Array.isArray(v) ? v : [];
+      control = '<div class="swatches" data-colors>' + cols.map(function (c, i) {
+        return '<span class="swatch"><i style="background:' + esc(/^#[0-9A-Fa-f]{6}$/.test(c) ? c : '#FFFFFF') + '"></i><label class="sr-only" for="' + id + '_' + i + '">Color ' + (i + 1) + '</label>' +
+          '<input class="input" id="' + id + '_' + i + '" value="' + esc(c) + '" maxlength="7"></span>';
+      }).join('') + '</div>';
+    } else if (s.type === 'select') {
+      control = '<select class="select" id="' + id + '">' + s.options.map(function (o) { return '<option' + (o === v ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
+    } else if (s.type === 'textarea') {
+      control = '<textarea class="textarea" id="' + id + '" maxlength="300" style="min-height:70px">' + esc(v) + '</textarea>';
+    } else {
+      var type = { number: 'number', time: 'time', email: 'email' }[s.type] || 'text';
+      control = '<input class="input" id="' + id + '" type="' + type + '" value="' + esc(v) + '"' +
+        (s.min !== null ? ' min="' + s.min + '"' : '') + (s.max !== null ? ' max="' + s.max + '"' : '') + (type === 'number' ? ' step="1"' : '') + '>';
+    }
+    return '<div class="setting" data-key="' + esc(s.key) + '" data-type="' + esc(s.type) + '">' +
+      '<div><label class="setting-name" for="' + id + '">' + esc(humanize(s.key)) + '</label><div class="setting-desc">' + esc(s.description) + '</div></div>' +
+      '<div>' + control + '<div class="error" aria-live="polite"></div></div>' +
+      '<div>' + (s.readOnly ? '<span class="lock">' + icon('lock', 14) + ' System</span>' : '<button type="button" class="btn btn-soft btn-sm" data-save disabled>Save</button>') + '</div></div>';
+  }
+
+  function readSettingValue(row) {
+    var type = row.getAttribute('data-type');
+    if (type === 'multi') return $$('[data-multi] input:checked', row).map(function (i) { return i.value; });
+    if (type === 'colors') return $$('[data-colors] input', row).map(function (i) { return i.value.trim(); });
+    var el = row.querySelector('.input, .select, .textarea');
+    return el ? el.value : '';
+  }
+
+  function bindSettings() {
+    $$('.setting').forEach(function (row) {
+      var btn = row.querySelector('[data-save]');
+      // Bind each row once (rows are re-bound after a save replaces one of them).
+      if (!btn || row.getAttribute('data-bound')) return;
+      row.setAttribute('data-bound', '1');
+      var initial = JSON.stringify(readSettingValue(row));
+      var errEl = row.querySelector('.error');
+      var onChange = function () {
+        btn.disabled = JSON.stringify(readSettingValue(row)) === initial;
+        btn.className = 'btn btn-sm ' + (btn.disabled ? 'btn-soft' : 'btn-primary');
+        errEl.textContent = '';
+        $$('[data-colors] .swatch', row).forEach(function (sw) {
+          var val = sw.querySelector('input').value.trim();
+          if (/^#[0-9A-Fa-f]{6}$/.test(val)) sw.querySelector('i').style.background = val;
+        });
+      };
+      $$('input, select, textarea', row).forEach(function (el) { el.addEventListener('input', onChange); el.addEventListener('change', onChange); });
+      btn.addEventListener('click', function () {
+        var key = row.getAttribute('data-key');
+        var value = readSettingValue(row);
+        setBusy(btn, true);
+        apiFull('updateSetting', key, value).then(function (res) {
+          var saved = res.data;
+          var fresh = document.createElement('div');
+          fresh.innerHTML = settingRow(saved);
+          row.parentNode.replaceChild(fresh.firstChild, row);
+          bindSettings();
+          toast(humanize(key) + ' saved.' + (res.message.indexOf('trigger') !== -1 ? ' ' + res.message.replace('Setting saved. ', '') : ''), 'success');
+          if (key === 'daily_job_hour' && $('#automationCard')) api('getAutomationStatus').then(function (st) { $('#automationCard').innerHTML = automationCard(st); bindAutomationCard(); });
+          if (key === 'platforms_enabled') App.boot.platformsEnabled = saved.value;
+          if (key === 'brand_name') { App.boot.brandName = saved.value; applyIdentity(); }
+        }).catch(function (err) {
+          setBusy(btn, false);
+          errEl.textContent = err.message;
+        });
+      });
+    });
+  }
+
+  /* ============================ Boot ============================ */
+  var RENDER = {
+    overview: renderOverview, episodes: renderEpisodes, production: renderProduction,
+    publishing: renderPublishing, analytics: renderAnalytics, settings: renderSettings
+  };
+
+  function applyIdentity() {
+    var b = App.boot;
+    $('#brandName').textContent = b.brandName || 'SciPlora';
+    $('#avatarInitial').textContent = (b.userEmail || b.brandName || 'S').charAt(0).toUpperCase();
+    $('#identityName').textContent = (b.brandName || 'SciPlora') + ' Team';
+    $('#identityEmail').textContent = b.userEmail || b.brandTagline || '';
+  }
+
+  function boot() {
+    initNav();
+    startApp();
+  }
+
+  function startApp() {
+    api('getAppBootstrap').then(function (b) {
+      App.boot = b;
+      applyIdentity();
+      $('#boot').hidden = true;
+      $('#app').hidden = false;
+      navigate('overview');
+      autoRefreshYouTube();
+    }).catch(function (err) {
+      $('#boot').innerHTML = '<div class="card error-card" role="alert"><div class="section-title">Cannot start the dashboard</div><p>' + esc(err.message) +
+        '</p><p class="small muted">If this is a new installation, open the Apps Script editor and run <b>setupDatabase</b> once, then reload this page.</p>' +
+        '<button type="button" class="btn btn-primary" id="bootRetry">Try again</button></div>';
+      $('#bootRetry').addEventListener('click', function () {
+        $('#boot').innerHTML = '<div class="card"><div class="spinner" aria-hidden="true"></div><div class="strong">Loading SciPlora Command Center…</div></div>';
+        startApp();
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>

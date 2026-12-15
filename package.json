@@ -1,0 +1,9 @@
+{
+  "name": "sciplora-command-center",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SciPlora Command Center — Google Apps Script project (local test harness only; no runtime dependencies).",
+  "scripts": {
+    "test": "node tests/run-tests.js"
+  }
+}

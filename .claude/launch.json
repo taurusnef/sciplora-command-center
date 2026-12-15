@@ -1,0 +1,8 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "dashboard-demo", "runtimeExecutable": "node", "runtimeArgs": ["tests/dev-server.js", "--port=8765"], "port": 8765 },
+    { "name": "dashboard-empty", "runtimeExecutable": "node", "runtimeArgs": ["tests/dev-server.js", "--empty", "--port=8766"], "port": 8766 },
+    { "name": "dashboard-nosetup", "runtimeExecutable": "node", "runtimeArgs": ["tests/dev-server.js", "--no-setup", "--port=8767"], "port": 8767 }
+  ]
+}

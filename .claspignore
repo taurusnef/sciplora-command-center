@@ -1,0 +1,5 @@
+# Only Apps Script sources are pushed by clasp.
+**/**
+!appsscript.json
+!*.gs
+!*.html
