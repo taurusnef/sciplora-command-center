@@ -102,7 +102,7 @@ sciplora-command-center/
 │   ├── gas-mock.js        In-memory mocks: SpreadsheetApp, DriveApp, MailApp, ScriptApp, HtmlService, …
 │   ├── run-tests.js       Local test runner (npm test)
 │   └── dev-server.js      Local dashboard preview with mock data (no Google needed)
-├── docs/                  Screenshots
+├── docs/                  Screenshots; home page and privacy policy (GitHub Pages)
 ├── .claude/launch.json    Preview configurations for the local dev server
 ├── .claspignore           Pushes only *.gs, *.html, appsscript.json
 └── README.md
@@ -379,9 +379,9 @@ Rules:
 
 The channel is on another Google account than the dashboard, so it needs its own permission through a free OAuth client. One-time setup, done by the owner:
 
-1. Open <https://console.cloud.google.com> **with the Google account that owns the SciPlora channel** (not the dashboard account). Create a project, for example "SciPlora Uploader". No billing account is needed.
+1. Open <https://console.cloud.google.com>, create a project, for example "SciPlora Uploader". No billing account is needed.
 2. **APIs & Services → Library:** enable **YouTube Data API v3**.
-3. **Google Auth Platform:** fill in the app name and your email, choose audience **Personal**. Only the account that created the project can then give permission, with no verification, no website and no 7-day limit. Do not choose External: Google asks production apps of that type for a home page and a privacy policy, and it cannot be changed to Personal later (create a new project instead).
+3. **Google Auth Platform:** fill in the app name and your email, choose audience **External**. Under **Branding**, add a home page and a privacy policy link (this project uses its [GitHub Pages site](https://taurusnef.github.io/sciplora-command-center/), source in `docs/`) and its domain under **Authorized domains**. Do not upload a logo: that requires verification. Then **Audience → Publish app**. While the status is "Testing", Google ends the permission after 7 days. Alternative: audience **Personal** needs no links, but then only the account that created the project can give permission, so the channel's account must create it.
 4. **Clients → Create client → Web application.** Under **Authorized redirect URIs** paste the address shown in Settings → YouTube upload.
 5. In the Apps Script editor: **Project Settings → Script Properties**, add `SCIPLORA_YT_CLIENT_ID` and `SCIPLORA_YT_CLIENT_SECRET`. Do not put them in a file or send them in a chat.
 6. Settings → YouTube upload → **Allow uploads**. Choose the account and channel that own SciPlora.
