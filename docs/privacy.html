@@ -15,8 +15,8 @@
 
   <h2>What it accesses</h2>
   <ul>
-    <li><strong>Upload videos to YouTube</strong> (<code>youtube.upload</code>): to upload the videos the owner chooses, with the title and description the owner chooses.</li>
-    <li><strong>View your YouTube account</strong> (<code>youtube.readonly</code>): to read the ID and name of the selected channel and confirm that it is the right one.</li>
+    <li><strong>Upload videos to YouTube</strong> (<code>youtube.upload</code>): to upload the videos and cover images the owner chooses, with the title, description and publish time the owner chooses.</li>
+    <li><strong>View your YouTube account</strong> (<code>youtube.readonly</code>): to read the ID and name of the selected channel and confirm that it is the right one, and to check whether an uploaded video has been processed.</li>
   </ul>
 
   <h2>What it stores</h2>
@@ -24,6 +24,7 @@
     <li>The permission token, the channel ID and the channel name, in the private settings of the owner's own Google Apps Script project.</li>
     <li>Production records and public video numbers, such as views and likes, in the owner's own Google Sheet.</li>
   </ul>
+  <p>Videos and covers chosen on the owner's computer pass through the script to YouTube and are not kept by it.</p>
   <p>It does not collect data about viewers, including children. It has no advertising, tracking or cookies of its own.</p>
 
   <h2>Sharing</h2>

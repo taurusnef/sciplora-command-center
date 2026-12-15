@@ -574,7 +574,9 @@
     var isEdit = !!ep;
     var e = ep || {};
     var cats = uniqueSorted((App.cache.episodes || []).map(function (x) { return x.category; }));
-    var body = '<form id="episodeForm" novalidate><div class="form-error" role="alert"></div><div class="form-grid">' +
+    var files = {};
+    var body = '<form id="episodeForm" novalidate><div class="form-error" role="alert"></div>' +
+      (isEdit ? '' : '<div class="file-row">' + fileBox('video') + fileBox('cover') + '</div><p class="small muted">Optional. The next step sends them to YouTube and prepares TikTok and Facebook.</p>') + '<div class="form-grid">' +
       field({ name: 'title', label: 'Title', value: e.title, required: true, maxlength: 150, full: true, placeholder: 'Kenapa langit berwarna biru?' }) +
       field({ name: 'episode_number', label: 'Episode number', type: 'number', value: e.episode_number, min: 1, max: 9999, step: 1, hint: isEdit ? '' : 'Leave empty to use the next number.' }) +
       field({ name: 'status', label: 'Status', type: 'select', value: e.status || 'IDEA', options: App.boot.enums.EPISODE_STATUS }) +
@@ -591,6 +593,7 @@
     });
     var form = m.root.querySelector('#episodeForm');
     var save = m.root.querySelector('[data-save]');
+    bindFileBoxes(form, files, function () { save.textContent = 'Create and continue'; });
     var submit = function () {
       clearErrors(form);
       var v = formValues(form);
@@ -608,6 +611,7 @@
         m.close();
         toast(isEdit ? 'Episode saved.' : 'Episode #' + rec.episode_number + ' created.', 'success');
         if (onSaved) onSaved(rec);
+        if (files.video || files.cover) openPublishStudio(rec.episode_id, files);
       }).catch(function (err) {
         setBusy(save, false);
         formError(form, err.message);
@@ -615,6 +619,245 @@
     };
     save.addEventListener('click', submit);
     form.addEventListener('submit', function (ev) { ev.preventDefault(); submit(); });
+  }
+
+  /* ---------- Publishing screen: files from this computer, text per platform ---------- */
+
+  /** A file picker that also accepts a dropped file (the invisible input covers the box). */
+  function fileBox(kind) {
+    var video = kind === 'video';
+    return '<div class="file-box" data-file="' + kind + '"><input type="file" accept="' + (video ? 'video/*' : 'image/jpeg,image/png') + '" aria-label="' + (video ? 'Choose video' : 'Choose cover') + '">' +
+      '<span class="file-thumb">' + icon(video ? 'film' : 'upload', 20) + '</span><span class="grow"><b>' + (video ? 'Choose video' : 'Choose cover') + '</b>' +
+      '<small>' + (video ? 'From this computer, or drop it here.' : 'JPG or PNG, at most 8 MB.') + '</small></span></div>';
+  }
+  function fmtSize(n) { return n < 1048576 ? Math.ceil(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+
+  /** Wires the pickers in root to files.video and files.cover; shows name, size and simple problems. */
+  function bindFileBoxes(root, files, onChange) {
+    $$('.file-box', root).forEach(function (box) {
+      var kind = box.getAttribute('data-file'), name = box.querySelector('b'), note = box.querySelector('small'), thumb = box.querySelector('.file-thumb');
+      var show = function () {
+        var f = files[kind];
+        if (!f) return;
+        box.classList.add('has-file');
+        name.textContent = f.name;
+        note.textContent = fmtSize(f.size);
+        var url = URL.createObjectURL(f);
+        if (kind === 'cover') { thumb.innerHTML = '<img alt="">'; thumb.firstChild.src = url; return; }
+        var v = document.createElement('video');
+        v.preload = 'metadata';
+        v.onloadedmetadata = function () {
+          var warn = v.duration > 180 ? 'longer than 3 minutes, so not a Short' : (v.videoWidth > v.videoHeight ? 'landscape, so not a Short' : '');
+          note.textContent = fmtSize(f.size) + ' · ' + Math.round(v.duration) + ' s · ' + v.videoWidth + ' × ' + v.videoHeight + (warn ? ' · ' + warn : '');
+          note.classList.toggle('text-danger', !!warn);
+          URL.revokeObjectURL(url);
+        };
+        v.src = url;
+      };
+      box.querySelector('input').addEventListener('change', function (ev) {
+        var f = ev.target.files[0];
+        if (!f) return;
+        var ok = kind === 'video' ? /^video\//.test(f.type) : /^image\/(jpeg|png)$/.test(f.type);
+        if (!ok) { toast(kind === 'video' ? 'Choose a video file.' : 'The cover must be a JPG or PNG image.', 'error'); return; }
+        if (kind === 'cover' && f.size > 8 * 1048576) { toast('The cover is larger than 8 MB.', 'error'); return; }
+        files[kind] = f;
+        show();
+        if (onChange) onChange();
+      });
+      show();
+    });
+  }
+
+  function readBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result).split(',')[1] || ''); };
+      r.onerror = function () { reject(new Error('The file could not be read. Choose it again.')); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  /** One upload at a time. It goes on when the dialog is closed, but not when the page is closed. */
+  function showSending(text, pct) {
+    if (App.sending) { App.sending.text = text; App.sending.pct = pct; }
+    var box = $('#sendStatus');
+    if (!box || !App.sending || box.getAttribute('data-ep') !== App.sending.episodeId) return;
+    box.innerHTML = '<p class="small mb-0">' + esc(text) + '</p>' + (pct === null ? '' : progress(pct));
+  }
+  window.addEventListener('beforeunload', function (e) { if (App.sending) { e.preventDefault(); e.returnValue = ''; } });
+
+  function sendVideoFile(episodeId, file) {
+    var step = function (s) {
+      if (s.done) return s;
+      showSending('Sending the video to YouTube. Keep this page open.', Math.round(100 * s.next / file.size));
+      return readBase64(file.slice(s.next, Math.min(file.size, s.next + s.partBytes))).then(function (b64) {
+        return api('sendYouTubeVideoPart', s.uploadId, s.next, b64);
+      }).then(step);
+    };
+    return api('startYouTubeVideo', episodeId, { name: file.name, size: file.size, mimeType: file.type }).then(step);
+  }
+
+  /** YouTube accepts the cover only after it has processed the video. Waits up to 10 minutes. */
+  function sendCoverFile(episodeId, file, tries) {
+    showSending('YouTube is processing the video. The cover follows; keep this page open.', null);
+    return api('getYouTubeVideoState', episodeId).then(function (s) {
+      if (!s.exists && !tries) return 'processing'; // YouTube can need a moment to list a new video
+      if (!s.exists) throw new Error('The video is no longer on YouTube.');
+      if (s.processing === 'failed') throw new Error('YouTube could not process this video. Open it in YouTube Studio.');
+      return s.processing;
+    }).then(function (state) {
+      if (state === 'succeeded') {
+        showSending('Sending the cover.', null);
+        return readBase64(file).then(function (b64) { return api('setYouTubeCover', episodeId, b64); });
+      }
+      if ((tries || 0) >= 40) throw new Error('YouTube is still processing. The video is scheduled; open this screen later and send the cover again.');
+      return wait(15000).then(function () { return sendCoverFile(episodeId, file, (tries || 0) + 1); });
+    });
+  }
+
+  /** files: { video, cover } chosen in the New episode form (optional). */
+  function openPublishStudio(episodeId, files, onChanged) {
+    files = files || {};
+    var changed = onChanged || function () { navigate(App.view); };
+    var dirty = false;
+    var m = openModal({ title: 'Publish', size: 'lg', body: '<div class="skeleton sk-line"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line" style="width:60%"></div>',
+      footer: '<span class="spacer"></span>', onClose: function () { if (dirty) changed(); } });
+    var foot = m.root.querySelector('.modal-foot'), bodyEl = m.root.querySelector('.modal-body');
+
+    var platformCard = function (it) {
+      var p = it.platform, yt = p === 'YOUTUBE';
+      var head = '<div class="section-head"><div class="section-title mb-0"><span class="platform-tag">' + PLATFORM_SHORT[p] + '</span> ' + esc(it.label) + '</div>' + badge(it.status || 'DRAFT') + '</div>' +
+        (it.last_error ? '<div class="form-error show">' + esc(it.last_error) + '</div>' : '');
+      if (it.locked) {
+        var url = it.post_url || it.studioUrl;
+        return '<section class="pub-card">' + head + '<p class="mt-0"><b>' + esc(it.title) + '</b><br><span class="small muted">' + (it.status === 'PUBLISHED' ? 'Published.' : 'On YouTube as private. Goes public ' + esc(fmtDateTime(it.scheduled_at)) + ' WIB.') + '</span></p>' +
+          '<div class="inline-actions">' + (url ? '<a class="btn btn-soft btn-sm" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + icon('external', 14) + (it.post_url ? ' Open video' : ' Open in YouTube Studio') + '</a>' : '') +
+          (yt && it.status !== 'PUBLISHED' ? '<button type="button" class="btn btn-ghost btn-sm" data-release>I deleted it there</button>' : '') + '</div></section>';
+      }
+      return '<section class="pub-card" data-card="' + p + '">' + head + '<div class="form-grid">' +
+        field({ name: 'title_' + p, label: p === 'TIKTOK' ? 'Title (first line)' : 'Title', value: it.title, maxlength: it.limits.title, required: true, full: true }) +
+        field({ name: 'description_' + p, label: 'Description', type: 'textarea', value: it.description, full: true }) +
+        field({ name: 'hashtags_' + p, label: 'Hashtags', value: it.hashtags }) +
+        field({ name: 'at_' + p, label: 'Date and time (WIB)', type: 'datetime-local', value: toLocalInput(it.scheduled_at) }) +
+        '<div class="full small" data-count="' + p + '" aria-live="polite"></div></div>' +
+        (yt ? '' : '<div class="inline-actions"><button type="button" class="btn btn-soft btn-sm" data-copy="' + p + '">' + icon('clipboard', 14) + ' Copy text</button>' +
+          '<a class="btn btn-soft btn-sm" href="' + esc(it.tool.url) + '" target="_blank" rel="noopener noreferrer">' + icon('external', 14) + ' Open ' + esc(it.tool.name) + '</a>' +
+          (it.status === 'SCHEDULED' ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-scheduled="' + p + '">' + icon('check', 14) + ' I scheduled it there</button>') + '</div>') + '</section>';
+    };
+
+    var draw = function (d) {
+      m.root.querySelector('.modal-head h2').textContent = 'Publish · #' + d.episode_number + ' ' + d.title;
+      var yt = d.items.filter(function (i) { return i.platform === 'YOUTUBE'; })[0];
+      var open = !!yt && !yt.locked;                                              // video still to send
+      var coverOnly = !!yt && yt.locked && yt.status !== 'PUBLISHED' && !!yt.studioUrl; // video is there, the cover can still change
+      var sending = App.sending && App.sending.episodeId === episodeId;
+      bodyEl.innerHTML = '<form id="studioForm" novalidate><div class="form-error" role="alert"></div>' +
+        (open || coverOnly ? '<div class="file-row">' + (open ? fileBox('video') : '') + fileBox('cover') + '</div>' : '') +
+        (open ? '<details class="trend-details"><summary>The video is only in Google Drive</summary>' + field({ name: 'drive', label: 'Drive link', type: 'url', placeholder: 'https://drive.google.com/file/d/…', hint: 'At most 50 MB.' }) + '</details>' : '') +
+        (open && !d.upload.ready ? '<div class="form-error show">Uploads to YouTube are off. Allow them in Settings first.</div>' : '') +
+        '<div id="sendStatus" data-ep="' + esc(episodeId) + '" aria-live="polite"></div>' +
+        d.items.map(platformCard).join('') +
+        '<p class="small muted mb-0">YouTube is automatic: the video waits there as private and goes public at the chosen time. TikTok and Facebook: copy the text, choose the same file there and set the time.</p></form>';
+      foot.innerHTML = '<button type="button" class="btn btn-ghost spacer" data-close>Close</button>' +
+        (d.items.some(function (i) { return !i.locked; }) ? '<button type="button" class="btn btn-soft" data-save>Save texts and times</button>' : '') +
+        (open ? '<button type="button" class="btn btn-primary" data-send' + (d.upload.ready ? '' : ' disabled') + '>' + icon('upload', 15) + ' Send to YouTube</button>' : '') +
+        (coverOnly ? '<button type="button" class="btn btn-primary" data-cover>' + icon('upload', 15) + (yt.hasCover ? ' Replace cover' : ' Send cover') + '</button>' : '');
+
+      var form = m.root.querySelector('#studioForm');
+      var q = function (sel) { return m.root.querySelector(sel); };
+      var busy = function (on) { $$('[data-save], [data-send], [data-cover], [data-scheduled], [data-release]', m.root).forEach(function (b) { setBusy(b, on); }); };
+      var fail = function (err) { busy(false); formError(form, err.message); };
+      var textOf = function (p) {
+        return { title: form.elements['title_' + p].value.trim(), description: form.elements['description_' + p].value.trim(),
+          hashtags: form.elements['hashtags_' + p].value.trim().split(/\s+/).filter(Boolean).join(' ') };
+      };
+      var items = function () {
+        return d.items.filter(function (i) { return !i.locked; }).map(function (i) {
+          var v = textOf(i.platform);
+          v.platform = i.platform;
+          v.scheduled_at = form.elements['at_' + i.platform].value;
+          return v;
+        });
+      };
+      var save = function () { clearErrors(form); busy(true); return api('savePublishingPlan', episodeId, items()).then(function (x) { dirty = true; return x; }); };
+
+      bindFileBoxes(form, files);
+      d.items.forEach(function (i) {
+        if (i.locked) return;
+        var count = function () {
+          var v = textOf(i.platform), n = captionText(v).length, tags = v.hashtags ? v.hashtags.split(' ').length : 0, el = q('[data-count="' + i.platform + '"]');
+          el.textContent = n + ' / ' + i.limits.text + ' characters · ' + tags + ' / ' + i.limits.hashtags + ' hashtags';
+          el.className = 'full small ' + (n > i.limits.text || tags > i.limits.hashtags ? 'text-danger' : 'muted');
+        };
+        $$('input, textarea', q('[data-card="' + i.platform + '"]')).forEach(function (el) { el.addEventListener('input', count); });
+        count();
+      });
+      form.addEventListener('submit', function (ev) { ev.preventDefault(); });
+      $$('[data-copy]', form).forEach(function (b) { b.addEventListener('click', function () { copyText(captionText(textOf(b.getAttribute('data-copy'))), 'Text copied.'); }); });
+      $$('[data-scheduled]', form).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = b.getAttribute('data-scheduled');
+          save().then(function () {
+            return apiFull('scheduleEpisode', episodeId, { slots: [{ platform: p, scheduled_at: form.elements['at_' + p].value }], markScheduled: true });
+          }).then(function () { toast(platformLabel(p) + ' recorded as scheduled.', 'success'); load(); }).catch(fail);
+        });
+      });
+      if (q('[data-save]')) q('[data-save]').addEventListener('click', function () { save().then(function (x) { toast('Saved.', 'success'); draw(x); }).catch(fail); });
+      if (q('[data-release]')) q('[data-release]').addEventListener('click', function () {
+        clearErrors(form); busy(true);
+        apiFull('releaseYouTubeVideo', episodeId).then(function (res) { dirty = true; toast(res.message, 'success'); draw(res.data); }).catch(fail);
+      });
+
+      // Runs to the end even when the dialog is closed meanwhile.
+      var run = function (work) {
+        if (App.sending) { formError(form, 'Another video is being sent. Wait for it to finish.'); return; }
+        App.sending = { episodeId: episodeId, text: '', pct: null };
+        busy(true);
+        clearErrors(form);
+        work().then(function (msg) {
+          App.sending = null;
+          toast(msg, 'success');
+          if (form.isConnected) load(); else changed();
+        }).catch(function (err) {
+          App.sending = null;
+          if (!form.isConnected) { toast(err.message, 'error'); changed(); return; }
+          // The video may be there already (only the cover failed): show the real state, then the problem.
+          load().then(function () { var f = m.root.querySelector('#studioForm'); if (f) formError(f, err.message); });
+        });
+      };
+      if (q('[data-cover]')) q('[data-cover]').addEventListener('click', function () {
+        if (!files.cover) { formError(form, 'Choose the cover first.'); return; }
+        run(function () { return sendCoverFile(episodeId, files.cover).then(function () { dirty = true; return 'Cover set on YouTube.'; }); });
+      });
+      if (q('[data-send]')) q('[data-send]').addEventListener('click', function () {
+        var link = form.elements.drive.value.trim();
+        if (!files.video && !link) { formError(form, 'Choose the video first.'); return; }
+        var at = form.elements.at_YOUTUBE.value;
+        if (!at) { formError(form, 'YouTube: choose a date and time.'); return; }
+        confirmDialog({ title: 'Send to YouTube?', confirmLabel: 'Send and schedule',
+          message: '“' + form.elements.title_YOUTUBE.value.trim() + '” goes public on ' + d.upload.channel + ' on ' + fmtDateTime(at) + ' WIB.',
+          detail: 'Until then it is private. Marked as made for kids.' + (files.cover ? '' : ' No cover chosen: YouTube picks a frame.') }).then(function (yes) {
+          if (!yes) return;
+          // Saved before the upload starts: a text problem then leaves what was typed in place.
+          save().then(function () {
+            run(function () {
+              showSending(files.video ? 'Opening the upload.' : 'Sending the video from Drive to YouTube. Keep this page open.', files.video ? 0 : null);
+              return (files.video ? sendVideoFile(episodeId, files.video) : api('sendYouTubeVideoFromDrive', episodeId, link)).then(function (s) {
+                dirty = true;
+                if (s.warning) throw new Error(s.warning);
+                return files.cover ? sendCoverFile(episodeId, files.cover).then(function () { return 'Scheduled on YouTube, with cover.'; }) : 'Scheduled on YouTube.';
+              });
+            });
+          }).catch(fail);
+        });
+      });
+      if (sending) { busy(true); showSending(App.sending.text, App.sending.pct); }
+    };
+    var load = function () {
+      return api('getPublishingPlan', episodeId).then(draw).catch(function (err) { bodyEl.innerHTML = '<p>' + esc(err.message) + '</p>'; });
+    };
+    load();
   }
 
   /** Read-only episode detail with actions. */
@@ -654,9 +897,12 @@
         '<button type="button" class="btn btn-soft" data-epan>' + icon('chart', 15) + ' Analytics</button>' +
         '<button type="button" class="btn btn-soft" data-ready>' + icon('shield', 15) + ' Check readiness</button>' +
         (canApprove ? '<button type="button" class="btn btn-secondary" data-approve>' + icon('check', 15) + ' Approve</button>' : '') +
-        '<button type="button" class="btn btn-primary" data-edit>' + icon('edit', 15) + ' Edit</button>';
+        '<button type="button" class="btn ' + (e.status !== 'REJECTED' ? 'btn-soft' : 'btn-primary') + '" data-edit>' + icon('edit', 15) + ' Edit</button>' +
+        (e.status !== 'REJECTED' ? '<button type="button" class="btn btn-primary" data-studio>' + icon('upload', 15) + ' Publish</button>' : '');
       m.root.querySelector('.modal').appendChild(foot);
 
+      var st = foot.querySelector('[data-studio]');
+      if (st) st.addEventListener('click', function () { m.close(); openPublishStudio(e.episode_id); });
       foot.querySelector('[data-edit]').addEventListener('click', function () {
         m.close();
         openEpisodeForm(e, function () { navigate(App.view); });
@@ -705,8 +951,8 @@
           detail: 'Its production checklist, unpublished platform records, captions and schedule entries are deleted too. This cannot be undone from the dashboard (Google Sheets version history can still restore it). Published or analysed episodes cannot be deleted.'
         }).then(function (yes) {
           if (!yes) return;
-          api('deleteEpisode', e.episode_id).then(function () {
-            m.close(); toast('Episode deleted.', 'success'); navigate(App.view);
+          apiFull('deleteEpisode', e.episode_id).then(function (res) {
+            m.close(); toast(res.message, 'success'); navigate(App.view);
           }).catch(function (err) { toast(err.message, 'error'); });
         });
       });
@@ -1340,8 +1586,8 @@
         delete v._episode; delete v._platform;
         if (!validate(v)) return;
         setBusy(save, true);
-        (isEdit ? api('updatePublication', r.publication_id, v) : api('createPublication', v)).then(function () {
-          m.close(); toast(isEdit ? 'Record saved.' : 'Record created.', 'success');
+        (isEdit ? apiFull('updatePublication', r.publication_id, v) : apiFull('createPublication', v)).then(function (res) {
+          m.close(); toast(res.message, 'success');
           if (onSaved) onSaved();
         }).catch(function (err) { setBusy(save, false); formError(form, err.message); });
       };
@@ -1802,10 +2048,10 @@
    * @return {Promise<{added, linked, saved, held}>} totals
    */
   function refreshYouTube(opts, onStep) {
-    var sum = { added: 0, linked: 0, saved: 0, held: [] };
+    var sum = { added: 0, linked: 0, saved: 0, published: 0, held: [] };
     var step = function () {
       return api('refreshYouTube', opts || {}).then(function (d) {
-        ['added', 'linked', 'saved'].forEach(function (k) { sum[k] += d[k]; });
+        ['added', 'linked', 'saved', 'published'].forEach(function (k) { sum[k] += d[k]; });
         sum.held = App.ytHeld = d.held;
         if (onStep) onStep(d);
         return d.remaining && (d.added || d.linked) ? step() : sum;
@@ -1816,6 +2062,7 @@
 
   function youTubeSummary(sum) {
     var parts = [];
+    if (sum.published) parts.push(sum.published + ' scheduled Short(s) went public');
     if (sum.added) parts.push(sum.added + ' Short(s) added as episodes');
     if (sum.linked) parts.push(sum.linked + ' Short(s) linked to existing episodes');
     if (sum.saved) parts.push(sum.saved + ' snapshot(s) saved');
@@ -1833,9 +2080,9 @@
   function autoRefreshYouTube() {
     refreshYouTube({}, function (d) {
       if (d.remaining) toast('Adding Shorts from YouTube: ' + d.remaining + ' to go…');
-      if (d.added || d.linked || d.saved) redrawAfterYouTube();
+      if (d.added || d.linked || d.saved || d.published) redrawAfterYouTube();
     }).then(function (sum) {
-      if (sum.added || sum.linked || sum.saved) toast(youTubeSummary(sum), 'success');
+      if (sum.added || sum.linked || sum.saved || sum.published) toast(youTubeSummary(sum), 'success');
       if (sum.held.length) toast(sum.held.length + ' new Short(s) need your choice: open Analytics, then Sync YouTube.', 'error');
     }).catch(function (err) { toast('YouTube update: ' + err.message, 'error'); });
   }

@@ -579,6 +579,22 @@ a { color: var(--color-dark-teal); }
   .field-inline .input { flex: 1; }
 }
 
+/* ---------- Publishing screen ---------- */
+.file-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-bottom: 12px; }
+.file-box { position: relative; display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 12px 14px; border: 2px dashed var(--color-soft-aqua); border-radius: var(--radius-md); background: var(--color-hover); }
+.file-box:hover, .file-box:focus-within { border-color: var(--color-dark-teal); }
+.file-box.has-file { border-style: solid; background: var(--color-white); }
+.file-box input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-box .grow { flex: 1; min-width: 0; }
+.file-box b { display: block; overflow-wrap: anywhere; font-size: 14px; }
+.file-box small { display: block; font-size: 12px; color: var(--color-muted-text); }
+.file-box small.text-danger { color: var(--color-danger); }
+.file-thumb { flex: none; display: grid; place-items: center; width: 36px; height: 48px; border-radius: 8px; background: var(--color-teal-tint); color: var(--color-dark-teal); overflow: hidden; }
+.file-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.pub-card { border: 1px solid var(--color-line); border-radius: var(--radius-md); padding: 16px; margin: 14px 0; }
+.pub-card .inline-actions { margin-top: 12px; }
+#sendStatus:not(:empty) { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--color-gold-tint); }
+
 /* ---------- Phase 4: analytics ---------- */
 .trend-chart { width: 100%; height: auto; display: block; margin: 4px 0 8px; }
 .trend-chart .axis { stroke: var(--color-line); stroke-width: 1; }

@@ -452,6 +452,6 @@ function scheduleConflicts_(episodeId, platform, scheduledAt, pubs) {
     return p.episode_id !== episodeId && p.platform === platform && p.status !== 'CANCELLED' &&
       p.scheduled_at && String(p.scheduled_at).slice(0, 10) === day;
   });
-  if (!clashes.length) return [];
-  return [PLATFORM_LABELS[platform] + ' already has ' + clashes.length + ' other episode(s) on ' + day + '.'];
+  var note = ytUnchangedNote_(pubs.filter(function (p) { return p.episode_id === episodeId && p.platform === platform; })[0]);
+  return (clashes.length ? [PLATFORM_LABELS[platform] + ' already has ' + clashes.length + ' other episode(s) on ' + day + '.'] : []).concat(note ? [note] : []);
 }

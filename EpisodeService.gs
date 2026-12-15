@@ -205,13 +205,13 @@ function deleteEpisode(id) {
         });
       });
       dbDelete_('EPISODES', key);
-      return { episode: ep, removed: removed };
+      return { episode: ep, removed: removed, note: pubs.map(ytUnchangedNote_).filter(Boolean)[0] || '' };
     });
     var r = summary.removed;
     logActivity_('deleteEpisode', 'EPISODE', key, 'Episode #' + summary.episode.episode_number + ' "' +
       summary.episode.title + '" deleted with ' + r.PUBLISHING + ' publication(s), ' + r.CAPTIONS +
       ' caption(s), ' + r.SCHEDULE + ' schedule(s), ' + r.PRODUCTION + ' production record(s).', 'SUCCESS');
-    return respond_({ episode_id: key, removed: r }, 'Episode deleted.');
+    return respond_({ episode_id: key, removed: r }, ('Episode deleted. ' + summary.note).trim());
   });
 }
 

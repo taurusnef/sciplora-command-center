@@ -147,12 +147,14 @@ function refreshYouTube(options) {
 
 /** @param {number} limit most new Shorts to record in this run */
 function ytRefresh_(limit, add) {
-  var res = { connected: false, added: 0, linked: 0, remaining: 0, saved: 0, held: [] };
+  var res = { connected: false, added: 0, linked: 0, remaining: 0, saved: 0, published: 0, held: [] };
   var channel = ytReadProp_(PROP_YT_CHANNEL);
   // Test suites use a temporary database: never fill it from the real channel.
   if (!channel || (DB_OVERRIDE_ && !YT_CLIENT_OVERRIDE_)) return res;
   res.connected = true;
 
+  // Videos this dashboard uploaded earlier: YouTube has made them public by now.
+  res.published = ytMarkPublic_();
   var known = ytKnownVideoIds_();
   var fresh = ytNewShorts_(channel.id, known);
   var done = 0;
@@ -164,8 +166,8 @@ function ytRefresh_(limit, add) {
     else if (what) { res[what]++; done++; }
   });
   if (!res.remaining) res.saved = ytSnapshots_(channel, false).saved;
-  if (res.added || res.linked || res.saved) {
-    logActivity_('refreshYouTube', 'SYSTEM', channel.id, 'YouTube: ' + res.added + ' Short(s) added, ' + res.linked + ' linked, ' +
+  if (res.added || res.linked || res.saved || res.published) {
+    logActivity_('refreshYouTube', 'SYSTEM', channel.id, 'YouTube: ' + (res.published ? res.published + ' scheduled video(s) went public, ' : '') + res.added + ' Short(s) added, ' + res.linked + ' linked, ' +
       res.saved + ' snapshot(s) saved.', 'SUCCESS');
   }
   return res;

@@ -128,7 +128,21 @@ if (MODE !== 'no-setup') {
   const reply = (code, body, headers) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body), getHeaders: () => headers || {} });
   const sp = g.PropertiesService.getScriptProperties();
   if (!args.includes('--no-client')) { sp.setProperty('SCIPLORA_YT_CLIENT_ID', 'demo'); sp.setProperty('SCIPLORA_YT_CLIENT_SECRET', 'demo'); }
-  g.YT_HTTP_OVERRIDE_ = (url) => {
+  const up = { got: 0, size: 0, meta: null, done: 0 };
+  g.YT_HTTP_OVERRIDE_ = (url, opts) => {
+    if (/thumbnails/.test(url)) return reply(200, { items: [{}] });
+    if (/\/videos\?part/.test(url)) return reply(200, { items: up.done ? [{ id: 'DemoUpload1', status: { privacyStatus: 'private', uploadStatus: 'uploaded' }, processingDetails: { processingStatus: 'succeeded' } }] : [] });
+    if (/uploadType=resumable/.test(url) && /publishAt/.test(opts.payload)) {
+      Object.assign(up, { got: 0, meta: JSON.parse(opts.payload), size: Number(opts.headers['X-Upload-Content-Length']) });
+      return reply(200, {}, { Location: 'https://demo.invalid/parts' });
+    }
+    if (/demo\.invalid\/parts/.test(url)) {
+      const m = opts.headers['Content-Range'].match(/-(\d+)\//);
+      if (m) up.got = Number(m[1]) + 1;
+      if (up.got < up.size) return reply(308, {}, up.got ? { Range: 'bytes=0-' + (up.got - 1) } : {});
+      up.done++;
+      return reply(200, { id: 'DemoUpload1', status: { privacyStatus: 'private', publishAt: up.meta.status.publishAt } });
+    }
     if (/oauth2/.test(url)) return reply(200, { access_token: 'demo', refresh_token: 'demo', scope: 'youtube.upload' });
     if (/channels/.test(url)) return reply(200, { items: [{ id: 'UC_demo', snippet: { title: 'SciPlora! (demo)' } }] });
     if (/uploadType/.test(url)) return reply(200, {}, { Location: 'https://demo.invalid/session' });

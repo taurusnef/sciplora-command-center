@@ -17,7 +17,7 @@ Internal social media management and automation system for **SciPlora** (*Play �
 - **Automation:** Drive folders per episode, rule-based captions per platform, daily reminder and Monday report by email.
 - **YouTube integration:** imports the Shorts already on a channel and records their public numbers.
 - **Careful with data:** validation on the server, locked writes, duplicate prevention, append-only analytics history. Missing numbers are shown as missing, never guessed.
-- **Tested:** 142 local checks with in-memory mocks of the Google services. The suites also run inside Apps Script on a temporary spreadsheet.
+- **Tested:** 155 local checks with in-memory mocks of the Google services. The suites also run inside Apps Script on a temporary spreadsheet.
 
 ## Try it locally
 
@@ -32,7 +32,7 @@ Then open <http://localhost:8765>.
 
 ## Status
 
-Phases 0 to 5 are built and in use. Uploading to YouTube is being tested and is **not yet proven with the real YouTube**. Posting to Instagram, TikTok and Facebook is done by hand in each platform's own tool; the dashboard keeps the plan and the records.
+Phases 0 to 5 are built and in use. The publishing screen sent one real video with cover and publish time from the computer to YouTube (2026-12-16); **a scheduled video going public is not confirmed yet**. Posting to Instagram, TikTok and Facebook is done by hand in each platform's own tool; the dashboard keeps the plan and the records.
 
 The rest of this file is the full technical and setup documentation.
 
@@ -97,6 +97,8 @@ sciplora-command-center/
 ├── TestsPhase5.gs         runPhase5Tests(): YouTube sync suite (fake YouTube)
 ├── YouTubeUpload.gs       Upload permission and private uploads (in test)
 ├── TestsPhase5Upload.gs   runPhase5UploadTests(): upload suite (fake Google)
+├── PublishStudio.gs       Publishing screen: text per platform, upload in parts, cover, schedule (in test)
+├── TestsPhase5Publish.gs  runPhase5PublishTests(): publishing screen suite (fake YouTube)
 ├── TestsPhase5Import.gs   runPhase5ImportTests(): Shorts-to-episodes suite (fake YouTube)
 ├── tests/
 │   ├── gas-mock.js        In-memory mocks: SpreadsheetApp, DriveApp, MailApp, ScriptApp, HtmlService, …
@@ -276,7 +278,7 @@ The email holds titles, platforms, times and the problems found. It contains no 
 
 ## 7. Publishing workflow (Phase 3)
 
-Nothing is posted automatically. Each video is uploaded and scheduled in the platform's own tool (YouTube Studio, Meta Business Suite for Instagram and Facebook, TikTok Studio); the dashboard plans, guides and records it.
+Only YouTube can be automatic, through the publishing screen (section 8). For the other platforms, each video is uploaded and scheduled in the platform's own tool (YouTube Studio, Meta Business Suite for Instagram and Facebook, TikTok Studio); the dashboard plans, guides and records it.
 
 **Plan schedule** (episode detail, or Publishing → **Plan episode**):
 - Suggests one day for all enabled platforms: the first day from `publishing_days`, at `publishing_time`, that has no other episode scheduled and keeps the week within `publishing_target_per_week`.
@@ -366,7 +368,7 @@ Rules:
 | shares, followers (subscribers gained), watch_time (hours), retention (%) | YouTube Analytics API, a few days behind |
 
 - **Public statistics mode** (connected by handle) is for a channel on another Google account. Only views, likes and comments are read. Shares, subscribers, watch time and retention stay empty, and **without shares no engagement rate is calculated** for those snapshots or for totals that include them. To record them, add a full snapshot from YouTube Studio after the sync; the latest snapshot is the one shown in totals.
-- **Read-only:** the two permissions end in `.readonly`. The code cannot upload, edit or delete anything on YouTube. There is no token to store.
+- **Read-only:** the two permissions end in `.readonly`. The sync code cannot upload, edit or delete anything on YouTube. There is no token to store.
 - **Missing numbers stay empty.** If YouTube does not report comments (for example when they are turned off), that column is empty and no engagement rate is calculated.
 - **Engagement can read slightly low** for new videos, because shares arrive later than views.
 - **Retention above 100%** is left empty, because the column accepts 0–100.
@@ -374,8 +376,25 @@ Rules:
 - **Refused with a message:** a link without a video ID, a video on another channel, a deleted video, or one video linked to two episodes.
 - **Public functions:** `getYouTubeStatus()`, `findYouTubeChannels(handle)`, `connectYouTube(channelId, {publicOnly})`, `disconnectYouTube()`, `syncYouTubeAnalytics({dryRun})`, `refreshYouTube({add})`.
 
-### YouTube upload (in test)
-**Settings → YouTube upload** can send one Drive video (at most 50 MB) to the channel as **private**. It is the first step towards scheduled uploads from the Publishing page. It has not been tried with the real YouTube yet.
+### Publishing screen (in test)
+One video and one cover, with separate text and time for YouTube Shorts, TikTok and Facebook Reels. Instagram is left out. Used with the real YouTube on 2026-12-16: one video in 8 parts (about 2 minutes), then the cover, scheduled. Not confirmed yet: the video going public at its time, the record becoming PUBLISHED, and continuing after a broken connection.
+
+1. **New episode:** choose or drop the video and the cover from this computer, fill in the title, then **Create and continue**. For an existing episode: open it, then **Publish**.
+2. Check title, description, hashtags and time per platform. Drafts and a free day are proposed.
+3. **Send to YouTube.** The video is uploaded as private with your publish time, then the cover. YouTube makes it public at that time. Keep the page open until it is finished; the dialog may be closed.
+4. **TikTok and Facebook:** Copy text, open the platform's tool, choose the same file there, set the time, then press **I scheduled it there**.
+
+Good to know:
+- The browser reads the file and sends it in parts of 4 MB through Apps Script to YouTube. Nothing is stored in Drive. At most 500 MB. A Drive link (at most 50 MB) is the fallback.
+- After a broken connection, press **Send to YouTube** again with the same file: it continues where YouTube is and never creates a second copy.
+- YouTube accepts the cover only after processing the video (checked every 15 seconds, up to 10 minutes). If the page is closed earlier, the video stays scheduled; open **Publish** later and send the cover. Own covers need a channel with a verified phone number.
+- The publish time must be at least 15 minutes away. Videos are marked as made for kids.
+- After sending, changes to title, time or status here do not change YouTube. Use YouTube Studio; the dashboard says so when you move or cancel the record. To send another file, delete the video in YouTube Studio, then press **I deleted it there**.
+- The record becomes PUBLISHED when the dashboard opens, or the daily job runs, after the video is public.
+- **Public functions:** `getPublishingPlan(id)`, `savePublishingPlan(id, items)`, `startYouTubeVideo(id, file)`, `sendYouTubeVideoPart(uploadId, offset, base64)`, `sendYouTubeVideoFromDrive(id, link)`, `getYouTubeVideoState(id)`, `setYouTubeCover(id, base64)`, `releaseYouTubeVideo(id)`.
+
+### YouTube upload permission and test
+**Settings → YouTube upload** can send one Drive video (at most 50 MB) to the channel as **private**. The publishing screen above uses the same permission. Tried with the real YouTube on 2026-12-16: one 33 MB video, uploaded as private in 15 seconds.
 
 The channel is on another Google account than the dashboard, so it needs its own permission through a free OAuth client. One-time setup, done by the owner:
 
@@ -433,6 +452,7 @@ clasp push
    - `runPhase4Tests`: expect 10/10.
    - `runPhase5ImportTests`: expect 9/9 (fake YouTube).
    - `runPhase5UploadTests`: expect 10/10 (fake Google).
+   - `runPhase5PublishTests`: expect 12/12 (fake YouTube).
    - `runPhase5Tests`: expect 12/12. It uses a fake YouTube, so it does not prove the real connection.
 
    The Phase 1–5 suites use a temporary spreadsheet and a temporary Drive folder (both trashed afterwards), capture emails instead of sending them, and never create triggers.
@@ -486,7 +506,7 @@ In the preview:
 - **Secrets:** Script Properties are never sent to the browser. The "last daily run" status is kept in a Script Property and contains no personal data.
 - **Escaping:** text is HTML-escaped on screen and in emails. Formula injection is blocked at the data layer.
 - **Activity log:** it records what the automation did. It never records the reminder recipient's address.
-- **Scopes:** Phase 5 adds `youtube.readonly` and `yt-analytics.readonly`, both read-only. The YouTube upload adds `script.external_request`, used only to call Google (`YouTubeUpload.gs`). Links typed by users are still not fetched.
+- **Scopes:** Phase 5 adds `youtube.readonly` and `yt-analytics.readonly`, both read-only. The YouTube upload adds `script.external_request`, used only to call Google (`YouTubeUpload.gs`, `PublishStudio.gs`). Links typed by users are still not fetched.
 - **Triggers:** only the SciPlora daily trigger is ever created or removed. It is never installed automatically.
 - **Drive:** the code never deletes, moves or trashes Drive items. The test suites work only inside their own temporary folder.
 

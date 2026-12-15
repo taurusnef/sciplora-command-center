@@ -146,6 +146,16 @@ function assert(cond, msg) { if (!cond) throw new Error('Assertion failed: ' + m
   });
 }
 {
+  const { g, mocks } = loadProject();
+  const r = g.runPhase5PublishTests();
+  for (const t of r.results) results.push([t.passed, '[TestsPhase5Publish.gs] ' + t.name, t.error]);
+  test('[TestsPhase5Publish.gs] properties restored, no secret in the log', () => {
+    assert(![...mocks.internals.props.keys()].some((k) => /_YT_/.test(k)), 'properties');
+    assert(g.YT_HTTP_OVERRIDE_ === null, 'override removed');
+    assert(!/SECRET|REFRESH|ACCESS|upload_id/.test(JSON.stringify(mocks.internals.logs)), 'log');
+  });
+}
+{
   const { g } = loadProject();
   g.setupDatabase();
   test('YouTube services not enabled: clear message, no crash', () => {

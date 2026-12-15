@@ -152,7 +152,8 @@ function updatePublication(id, data) {
     var desc = PLATFORM_LABELS[res.after.platform] + ' record updated.';
     if (res.before.status !== res.after.status) desc += ' Status ' + res.before.status + ' → ' + res.after.status + '.';
     logActivity_('updatePublication', 'PUBLICATION', key, desc, 'SUCCESS');
-    return respond_(res.after, 'Publication saved.');
+    var moved = res.before.status !== res.after.status || res.before.scheduled_at !== res.after.scheduled_at;
+    return respond_(res.after, ('Publication saved. ' + (moved ? ytUnchangedNote_(res.after) : '')).trim());
   });
 }
 

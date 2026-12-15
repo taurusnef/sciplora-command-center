@@ -252,6 +252,12 @@ function createGasMocks() {
   const TZ_OFFSETS = { 'Asia/Jakarta': 7 * 60, UTC: 0, GMT: 0 };
   const Utilities = {
     getUuid: () => crypto.randomUUID(),
+    // Apps Script returns signed bytes in a plain array.
+    base64Decode(s) {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(s)) throw new Error('Could not decode string.');
+      return Array.from(new Int8Array(Buffer.from(s, 'base64')));
+    },
+    base64Encode: (bytes) => Buffer.from(Int8Array.from(bytes).buffer).toString('base64'),
     formatDate(date, tz, pattern) {
       if (!(tz in TZ_OFFSETS)) throw new Error('Mock formatDate: unsupported timezone ' + tz);
       const d = new Date(date.getTime() + TZ_OFFSETS[tz] * 60000);
