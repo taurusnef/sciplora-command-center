@@ -17,7 +17,7 @@ Internal social media management and automation system for **SciPlora** (*Play �
 - **Automation:** Drive folders per episode, rule-based captions per platform, daily reminder and Monday report by email.
 - **YouTube integration:** imports the Shorts already on a channel and records their public numbers.
 - **Careful with data:** validation on the server, locked writes, duplicate prevention, append-only analytics history. Missing numbers are shown as missing, never guessed.
-- **Tested:** 155 local checks with in-memory mocks of the Google services. The suites also run inside Apps Script on a temporary spreadsheet.
+- **Tested:** 188 local checks with in-memory mocks of the Google services. The suites also run inside Apps Script on a temporary spreadsheet.
 
 ## Try it locally
 
@@ -32,7 +32,7 @@ Then open <http://localhost:8765>.
 
 ## Status
 
-Phases 0 to 5 are built and in use. The publishing screen sent one real video with cover and publish time from the computer to YouTube (2026-12-16); **a scheduled video going public is not confirmed yet**. Posting to Instagram, TikTok and Facebook is done by hand in each platform's own tool; the dashboard keeps the plan and the records.
+Phases 0 to 5 are built and in use. The publishing screen sent one real video with cover and publish time from the computer to YouTube (2026-12-16); it went public by itself at its time. Posting to Instagram, TikTok and Facebook is done by hand in each platform's own tool; the dashboard keeps the plan and the records. Automatic Threads posts are off by default; one real test post was published and is visible without signing in (2026-12-28).
 
 The rest of this file is the full technical and setup documentation.
 
@@ -52,7 +52,7 @@ The rest of this file is the full technical and setup documentation.
 | Captions | Rule-based templates in `CaptionService.gs` | Free (no AI API) |
 | Local tests / preview | Node.js, no npm dependencies | Free |
 
-No paid APIs, AI services, frameworks or third-party automation are used. Nothing is ever posted to a social platform automatically.
+No paid APIs, AI services, frameworks or third-party automation are used. Nothing is posted by itself except YouTube videos you scheduled and, only if you turn it on, one Threads post per new YouTube video.
 
 ---
 
@@ -99,6 +99,8 @@ sciplora-command-center/
 ├── TestsPhase5Upload.gs   runPhase5UploadTests(): upload suite (fake Google)
 ├── PublishStudio.gs       Publishing screen: text per platform, upload in parts, cover, schedule (in test)
 ├── TestsPhase5Publish.gs  runPhase5PublishTests(): publishing screen suite (fake YouTube)
+├── ThreadsService.gs      One Threads post per new YouTube video, off by default
+├── TestsPhase5Threads.gs  runPhase5ThreadsTests(), runPhase5ThreadsTests2(): Threads suites (fake Threads)
 ├── TestsPhase5Import.gs   runPhase5ImportTests(): Shorts-to-episodes suite (fake YouTube)
 ├── tests/
 │   ├── gas-mock.js        In-memory mocks: SpreadsheetApp, DriveApp, MailApp, ScriptApp, HtmlService, …
@@ -178,6 +180,8 @@ Every public function returns `{ success: boolean, data: any, message: string }`
 | | `getEpisodeAnalytics(episodeId)` | Snapshot history per platform |
 | | `getAnalyticsTrends({granularity, periods})` | Gains per week or month (differences between snapshots) |
 | Settings | `getSettings()`, `updateSetting(key, value)` | Changing `daily_job_hour` / `weekly_report_hour` moves an installed trigger |
+| Threads | `getThreadsStatus()`, `checkThreadsConnection()`, `saveThreadsTemplate(text)`, `previewThreadsPost(text?)`, `setThreadsEnabled(on)`, `sendThreadsTest()`, `retryThreadsPost(videoId)` | Settings card. The test post is real and public |
+| | `runThreadsJob()` | 15-minute trigger handler; does nothing while the feature is off |
 | Tests | `runPhase0Tests()` … `runPhase4Tests()` | Temporary spreadsheet and Drive folder, moved to the trash afterwards |
 
 ---
@@ -377,7 +381,7 @@ Rules:
 - **Public functions:** `getYouTubeStatus()`, `findYouTubeChannels(handle)`, `connectYouTube(channelId, {publicOnly})`, `disconnectYouTube()`, `syncYouTubeAnalytics({dryRun})`, `refreshYouTube({add})`.
 
 ### Publishing screen (in test)
-One video and one cover, with separate text and time for YouTube Shorts, TikTok and Facebook Reels. Instagram is left out. Used with the real YouTube on 2026-12-16: one video in 8 parts (about 2 minutes), then the cover, scheduled. Not confirmed yet: the video going public at its time, the record becoming PUBLISHED, and continuing after a broken connection.
+One video and one cover, with separate text and time for YouTube Shorts, TikTok and Facebook Reels. Instagram is left out. Used with the real YouTube on 2026-12-16: one video in 8 parts (about 2 minutes), then the cover, scheduled. It went public by itself at the scheduled minute, and the record became PUBLISHED. Not confirmed yet with the real YouTube: continuing after a broken connection.
 
 1. **New episode:** choose or drop the video and the cover from this computer, fill in the title, then **Create and continue**. For an existing episode: open it, then **Publish**.
 2. Check title, description, hashtags and time per platform. Drafts and a free day are proposed.
@@ -410,6 +414,28 @@ The channel is on another Google account than the dashboard, so it needs its own
 - **Wrong channel:** the permission is withdrawn at once and nothing is stored.
 - **Lost connection:** the next attempt first asks YouTube whether the video arrived, so no second copy is made.
 - **Public functions:** `getYouTubeUploadStatus()`, `startYouTubeUploadAuth()`, `youTubeUploadCallback(e)`, `uploadYouTubeTestVideo(link)`, `disconnectYouTubeUpload()`.
+
+### Automatic Threads posts (off by default)
+**Settings → Automatic Threads posts** publishes one text post with the YouTube link for every new video, Short or long. The video is not uploaded to Threads. **Tried with the real Threads on 2026-12-28:** a Meta app without App Review published one test post, and it opens without signing in. Not proven yet: an automatic post for a new video and the token renewal. With another app or account, send a test post first and look at it while signed out.
+
+One-time setup, done by the owner:
+
+1. Open <https://developers.facebook.com>, create an app with the **Threads** use case. It needs the permissions `threads_basic` and `threads_content_publish`.
+2. Under the app's roles, add the SciPlora Threads account as **Threads Tester** (exact username, dots included; the plain **Tester** role is a different one). Accept the invitation in the Threads account settings, under website permissions.
+3. Create a **long-lived** access token for that account in the app. Keep the Threads profile public.
+4. In the Apps Script editor: **Project Settings → Script Properties**, add `SCIPLORA_THREADS_TOKEN`. Do not put it in a file or send it in a chat.
+5. Settings → **Check connection** (shows the account name) → **Send test post** → check it while signed out, then delete it in Threads.
+6. **Turn on automatic posts.** This installs a separate trigger that runs every 15 minutes.
+
+How it behaves:
+- **Text:** the template with `{title}` and `{url}`. The title is used without `| SciPlora` and hashtags, and a full stop after a title that ends in `?` or `!` is left out. Threads allows 500 characters and counts an emoji as 3 or 4 or more. A longer text is refused with a message, never cut off. Threads makes only the first hashtag clickable.
+- **Only new videos:** public on the connected channel, and public after you turned the feature on. YouTube's own publish time decides, not the typed one. Turning it off and on starts again from that moment. A Short that is held in Sync YouTube is not posted until you add it.
+- **Long videos** (over 3 minutes) get the same template with their normal `watch` link. They do not become episodes in the dashboard. Live streams and premieres wait until they are over.
+- **At most one post per video and per episode.** A record is stored before Threads is contacted, only one run works at a time, and after a lost answer the same prepared post is asked about instead of making a new one. If Threads cannot say what happened, the post is marked FAILED and you decide.
+- **After a new deployment:** the trigger keeps running the version it was installed from. Turn automatic posts off and on again so it uses the new code, and do not archive the old deployment before that.
+- **Timing:** one new video per run, so usually within 15 to 20 minutes after it goes public.
+- **Token:** valid for 60 days and renewed every week while the feature is on. If that fails, Settings shows it and you get an email, at most one a day. While the feature is off the token is not renewed.
+- **Storage:** template, start date and post IDs are in Script Properties, not in the spreadsheet, so a copy of the spreadsheet does not include them. Posts are also in the activity log. Do not delete the `SCIPLORA_THREADS_POST_…` properties: they prevent double posts.
 
 The other platforms are covered in [PHASE5_API_FEASIBILITY.md](PHASE5_API_FEASIBILITY.md).
 
@@ -453,6 +479,7 @@ clasp push
    - `runPhase5ImportTests`: expect 9/9 (fake YouTube).
    - `runPhase5UploadTests`: expect 10/10 (fake Google).
    - `runPhase5PublishTests`: expect 12/12 (fake YouTube).
+   - `runPhase5ThreadsTests`: expect 11/11, and `runPhase5ThreadsTests2`: expect 15/15 (fake Threads).
    - `runPhase5Tests`: expect 12/12. It uses a fake YouTube, so it does not prove the real connection.
 
    The Phase 1–5 suites use a temporary spreadsheet and a temporary Drive folder (both trashed afterwards), capture emails instead of sending them, and never create triggers.
@@ -487,9 +514,10 @@ clasp push
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Runs all suites against mocks (120 checks) |
+| `npm test` | Runs all suites against mocks (188 checks) |
 | `node tests/dev-server.js` | Dashboard preview with fake demo data at http://localhost:8765 |
 | `node tests/dev-server.js --empty` | Preview with an empty database |
+| `node tests/dev-server.js --no-token` | Preview the Threads card before its setup |
 | `node tests/dev-server.js --no-setup` | Preview the "database not initialized" screen |
 
 In the preview:
@@ -506,8 +534,8 @@ In the preview:
 - **Secrets:** Script Properties are never sent to the browser. The "last daily run" status is kept in a Script Property and contains no personal data.
 - **Escaping:** text is HTML-escaped on screen and in emails. Formula injection is blocked at the data layer.
 - **Activity log:** it records what the automation did. It never records the reminder recipient's address.
-- **Scopes:** Phase 5 adds `youtube.readonly` and `yt-analytics.readonly`, both read-only. The YouTube upload adds `script.external_request`, used only to call Google (`YouTubeUpload.gs`, `PublishStudio.gs`). Links typed by users are still not fetched.
-- **Triggers:** only the SciPlora daily trigger is ever created or removed. It is never installed automatically.
+- **Scopes:** Phase 5 adds `youtube.readonly` and `yt-analytics.readonly`, both read-only. The YouTube upload adds `script.external_request`, used only to call Google (`YouTubeUpload.gs`, `PublishStudio.gs`) and Threads (`ThreadsService.gs`). Links typed by users are still not fetched.
+- **Triggers:** only SciPlora triggers (daily, weekly, Threads) are ever created or removed, each by its own button. None is installed automatically.
 - **Drive:** the code never deletes, moves or trashes Drive items. The test suites work only inside their own temporary folder.
 
 ---
@@ -537,6 +565,7 @@ These are Google's published values and can change. Check <https://developers.go
 Phase 2 usage:
 - **Triggers:** one daily trigger, using a few seconds per day.
 - **Email:** at most one reminder email per day.
+- **Threads (when on):** 96 short runs a day count towards the 90 minutes of trigger runtime. The real duration is not measured yet; look at **Executions** on the first day.
 - **Readiness checks:** each opens about 8–10 Drive folders per episode, so a check of several episodes takes a few seconds.
 
 ---
@@ -544,7 +573,7 @@ Phase 2 usage:
 ## 16. Known limitations
 
 - **Not yet checked in the real web app:** saving a snapshot, a real CSV import, charts and episode history (the database had no episodes on 2026-12-15), the real report email in Gmail and the Monday trigger. The other Phase 4 screens were checked there and `runPhase4Tests` passed. Follow §10.
-- **No automatic posting:** nothing is posted to any platform. Publish with each platform's own scheduler, then mark the record as published.
+- **No automatic posting to Instagram, TikTok and Facebook:** publish with each platform's own scheduler, then mark the record as published.
 - **Captions are templates:** good drafts, but you should read and adjust them before publishing. They do not invent facts; text comes from your episode fields.
 - **Link checks:** non-Drive links (for example YouTube URLs) are checked for format only.
 - **ASSETS sheet:** the Drive validator reads Drive directly; it does not fill the ASSETS sheet yet.

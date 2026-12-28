@@ -156,6 +156,69 @@ function assert(cond, msg) { if (!cond) throw new Error('Assertion failed: ' + m
   });
 }
 {
+  const { g, mocks } = loadProject();
+  mocks.internals.props.set('SCIPLORA_THREADS_TOKEN', 'KEEP');
+  mocks.internals.props.set('SCIPLORA_THREADS_POST_REAL0000001', '{"video":"REAL0000001","state":"posted"}');
+  for (const t of [...g.runPhase5ThreadsTests().results, ...g.runPhase5ThreadsTests2().results]) results.push([t.passed, '[TestsPhase5Threads.gs] ' + t.name, t.error]);
+  test('[TestsPhase5Threads.gs] real token and records untouched, no triggers, no real mail, no secret in the log', () => {
+    const th = [...mocks.internals.props].filter(([k]) => /THREADS/.test(k));
+    assert(JSON.stringify(th) === JSON.stringify([['SCIPLORA_THREADS_TOKEN', 'KEEP'], ['SCIPLORA_THREADS_POST_REAL0000001', '{"video":"REAL0000001","state":"posted"}']]), JSON.stringify(th));
+    assert(g.THREADS_HTTP_OVERRIDE_ === null && g.MAIL_SENDER_OVERRIDE_ === null, 'overrides removed');
+    assert(mocks.internals.triggers.length === 0 && mocks.internals.mails.length === 0, 'triggers and mail');
+    assert(!/THTOKEN|TYPED|KEEP/.test(JSON.stringify(mocks.internals.logs)), 'log');
+    assert(!mocks.internals.isLockHeld(), 'lock released');
+  });
+}
+{
+  // The real UrlFetchApp and trigger path, against mocks.
+  const { g, mocks } = loadProject();
+  g.setupDatabase();
+  const trig = mocks.internals.triggers;
+  const names = () => trig.map((t) => t.getHandlerFunction()).sort().join();
+  const calls = [];
+  g.UrlFetchApp = { fetch(url, o) { calls.push({ url, o }); return { getResponseCode: () => 200, getContentText: () => '{"id":"1","username":"sciplora"}' }; } };
+  mocks.internals.props.set('SCIPLORA_THREADS_TOKEN', 'SECRETTOKEN');
+  mocks.internals.props.set('SCIPLORA_YT_CHANNEL', '{"id":"UC_x","title":"SciPlora"}');
+  test('Threads: a new installation is off, without a trigger and without any request', () => {
+    const s = g.getThreadsStatus().data;
+    assert(s.enabled === false && s.triggerInstalled === false && trig.length === 0, JSON.stringify(s));
+    assert(g.runThreadsJob().data.ran === false && calls.length === 0, 'no request');
+  });
+  test('Threads: turning on adds one 15-minute trigger and leaves the others alone', () => {
+    g.setupTriggers();
+    const r = g.setThreadsEnabled(true);
+    assert(r.success, r.message);
+    g.setThreadsEnabled(true);
+    assert(names() === 'runDailyJobs,runThreadsJob,runWeeklyReport', names());
+    assert(trig.find((t) => t.getHandlerFunction() === 'runThreadsJob').spec.everyMinutes === 15, 'every 15 minutes');
+    assert(calls[0].url === 'https://graph.threads.com/v1.0/me?fields=id,username' && calls[0].o.headers.Authorization === 'Bearer SECRETTOKEN' && calls[0].o.muteHttpExceptions, 'request');
+  });
+  test('Threads: the daily and weekly buttons do not touch the Threads trigger', () => {
+    g.setupTriggers(); g.removeTriggers();
+    assert(names() === 'runThreadsJob', names());
+  });
+  test('Threads: a deleted trigger is repaired without moving the start date', () => {
+    const cfg = JSON.parse(mocks.internals.props.get('SCIPLORA_THREADS_CONFIG'));
+    cfg.enabledAt = '2026-01-01T00:00:00+07:00';
+    mocks.internals.props.set('SCIPLORA_THREADS_CONFIG', JSON.stringify(cfg));
+    trig.length = 0;
+    assert(g.getThreadsStatus().data.triggerInstalled === false, 'reported');
+    const s = g.setThreadsEnabled(true).data;
+    assert(s.triggerInstalled && s.enabledAt === '2026-01-01T00:00:00+07:00', s.enabledAt);
+  });
+  test('Threads: turning off removes only the Threads trigger', () => {
+    g.setupTriggers();
+    assert(g.setThreadsEnabled(false).data.enabled === false, 'off');
+    assert(names() === 'runDailyJobs,runWeeklyReport', names());
+  });
+  test('Threads: a network error never shows the address or the token', () => {
+    g.UrlFetchApp = { fetch(url) { throw new Error('Address unavailable: ' + url + ' SECRETTOKEN'); } };
+    const r = g.checkThreadsConnection();
+    assert(!r.success && /No connection to Threads/.test(r.message), r.message);
+    assert(!/SECRETTOKEN/.test(JSON.stringify([mocks.internals.logs, g.dbFindAll_('ACTIVITY_LOG')])), 'log');
+  });
+}
+{
   const { g } = loadProject();
   g.setupDatabase();
   test('YouTube services not enabled: clear message, no crash', () => {

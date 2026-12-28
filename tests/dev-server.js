@@ -5,6 +5,7 @@
  *   node tests/dev-server.js            # mock database + demo data (port 8765)
  *   node tests/dev-server.js --empty    # mock database, no rows (empty states)
  *   node tests/dev-server.js --no-setup # setupDatabase never ran (boot error)
+ *   node tests/dev-server.js --no-token # Threads card before its setup
  *   node tests/dev-server.js --port=9000
  *
  * How it works: the real *.gs files run in a Node VM against tests/gas-mock.js.
@@ -148,6 +149,14 @@ if (MODE !== 'no-setup') {
     if (/uploadType/.test(url)) return reply(200, {}, { Location: 'https://demo.invalid/session' });
     return reply(200, { id: 'DemoUpload1' });
   };
+}
+
+if (MODE !== 'no-setup') {
+  // Fake Threads. Nothing is posted.
+  if (!args.includes('--no-token')) g.PropertiesService.getScriptProperties().setProperty('SCIPLORA_THREADS_TOKEN', 'demo');
+  g.THREADS_HTTP_OVERRIDE_ = (url) => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(
+    /refresh_access/.test(url) ? { access_token: 'demo', expires_in: 5184000 } : /me\?/.test(url) ? { id: '1', username: 'sciplora_demo' }
+      : /fields=status/.test(url) ? { status: 'FINISHED' } : /permalink/.test(url) ? { permalink: 'https://www.threads.com/@sciplora_demo/post/DEMO' } : { id: '123' }) });
 }
 
 const SHIM = `<script>

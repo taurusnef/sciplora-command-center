@@ -337,6 +337,7 @@ function createGasMocks() {
           const builder = {
             timeBased() { return builder; },
             atHour(h) { spec.hour = h; return builder; },
+            everyMinutes(n) { spec.everyMinutes = n; return builder; },
             everyDays(n) { spec.everyDays = n; return builder; },
             onWeekDay(d) { spec.weekDay = d; return builder; },
             inTimezone(tz) { spec.tz = tz; return builder; },

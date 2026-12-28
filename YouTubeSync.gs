@@ -145,8 +145,12 @@ function refreshYouTube(options) {
 
 /* ============================== Channel import ============================== */
 
-/** @param {number} limit most new Shorts to record in this run */
-function ytRefresh_(limit, add) {
+/**
+ * @param {number} limit most new Shorts to record in this run
+ * @param {boolean=} detectOnly true = record Shorts but save no numbers (the 15-minute Threads run);
+ *   res.longer then lists the public videos over 3 minutes, which are never recorded as episodes
+ */
+function ytRefresh_(limit, add, detectOnly) {
   var res = { connected: false, added: 0, linked: 0, remaining: 0, saved: 0, published: 0, held: [] };
   var channel = ytReadProp_(PROP_YT_CHANNEL);
   // Test suites use a temporary database: never fill it from the real channel.
@@ -156,7 +160,9 @@ function ytRefresh_(limit, add) {
   // Videos this dashboard uploaded earlier: YouTube has made them public by now.
   res.published = ytMarkPublic_();
   var known = ytKnownVideoIds_();
-  var fresh = ytNewShorts_(channel.id, known);
+  var longer = [];
+  var fresh = ytNewShorts_(channel.id, known, longer);
+  if (detectOnly) res.longer = longer;
   var done = 0;
   fresh.forEach(function (v) {
     if (done >= limit) { res.remaining++; return; }
@@ -165,7 +171,7 @@ function ytRefresh_(limit, add) {
     if (what === 'held') res.held.push({ video_id: v.id, title: v.title, url: v.url });
     else if (what) { res[what]++; done++; }
   });
-  if (!res.remaining) res.saved = ytSnapshots_(channel, false).saved;
+  if (!res.remaining && !detectOnly) res.saved = ytSnapshots_(channel, false).saved;
   if (res.added || res.linked || res.saved || res.published) {
     logActivity_('refreshYouTube', 'SYSTEM', channel.id, 'YouTube: ' + (res.published ? res.published + ' scheduled video(s) went public, ' : '') + res.added + ' Short(s) added, ' + res.linked + ' linked, ' +
       res.saved + ' snapshot(s) saved.', 'SUCCESS');
@@ -181,7 +187,7 @@ function ytKnownVideoIds_() {
 }
 
 /** Public Shorts of the channel that are not in `known`, oldest first. */
-function ytNewShorts_(channelId, known) {
+function ytNewShorts_(channelId, known, longer) {
   var client = ytClient_();
   var ids = [], token = '';
   do {
@@ -200,7 +206,11 @@ function ytNewShorts_(channelId, known) {
       var sn = v.snippet || {};
       var seconds = ytSeconds_(v.contentDetails && v.contentDetails.duration);
       if (sn.channelId !== channelId || !v.status || v.status.privacyStatus !== 'public') return;
-      if (!seconds || seconds > YT_SHORT_MAX_SECONDS_ || !sn.publishedAt) return;
+      if (!seconds || !sn.publishedAt) return;
+      if (seconds > YT_SHORT_MAX_SECONDS_) {
+        if (longer) longer.push({ id: v.id, title: ytEpisodeTitle_(sn.title), publishedAt: sn.publishedAt });
+        return;
+      }
       out.push({ id: v.id, title: ytEpisodeTitle_(sn.title), description: String(sn.description || '').slice(0, EPISODE_LIMITS_.description),
         publishedAt: sn.publishedAt, url: 'https://www.youtube.com/shorts/' + v.id });
     });
