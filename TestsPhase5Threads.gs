@@ -114,6 +114,17 @@ var PHASE5_THREADS_TESTS_ = [
     okData_(saveThreadsTemplate(TH_TEMPLATE_));
   }],
 
+  ['The topic is checked, stored and kept when only the template is saved', function () {
+    failMsg_(saveThreadsTemplate(TH_TEMPLATE_, 'Ibu & Anak'), /period or &/, 'ampersand');
+    failMsg_(saveThreadsTemplate(TH_TEMPLATE_, 'sci.plora'), /period or &/, 'period');
+    failMsg_(saveThreadsTemplate(TH_TEMPLATE_, new Array(52).join('a')), /at most 50/, 'too long');
+    failMsg_(saveThreadsTemplate(TH_TEMPLATE_, { a: 1 }), /must be text/, 'type');
+    assertEq_(okData_(getThreadsStatus()).topic, '', 'nothing stored');
+    assertEq_(okData_(saveThreadsTemplate(TH_TEMPLATE_, ' #Parenting Threads ')).topic, 'Parenting Threads', 'saved');
+    assertEq_(okData_(saveThreadsTemplate(TH_TEMPLATE_)).topic, 'Parenting Threads', 'kept');
+    assertEq_(okData_(saveThreadsTemplate(TH_TEMPLATE_, '')).topic, '', 'cleared');
+  }],
+
   ['Turning on needs a working token, and the token never reaches the page', function () {
     thProps_().setProperty(thKey_(PROP_TH_TOKEN), 'WRONG');
     failMsg_(setThreadsEnabled(true), /no longer accepts the token/, 'wrong token');
@@ -290,11 +301,14 @@ var PHASE5_THREADS_TESTS2_ = [
 
   ['A long video recorded as an episode by hand is posted once', function () {
     p5Upload_('LONGVIDEO03', 'Eksperimen Balon', p5tIso_(-2), { duration: 'PT8M' });
+    okData_(saveThreadsTemplate(TH_TEMPLATE_, 'Parenting Threads'));
     var ep = okData_(createEpisode({ title: 'Eksperimen Balon', status: 'READY TO PUBLISH' })).episode_id;
     okData_(markAsPublished(okData_(createPublication({ episode_id: ep, platform: 'YOUTUBE', status: 'READY' })).publication_id, 'https://www.youtube.com/watch?v=LONGVIDEO03'));
     var n = P5T_.posts.length;
     p5tJob_(); p5tJob_();
     assertEq_([P5T_.posts.length - n, P5T_.posts[n].form.link_attachment].join(), '1,https://www.youtube.com/watch?v=LONGVIDEO03', 'once');
+    assertEq_(P5T_.posts[n].form.topic_tag, 'Parenting Threads', 'chosen topic');
+    okData_(saveThreadsTemplate(TH_TEMPLATE_, ''));
   }],
 
   ['A live stream or premiere waits until it is over', function () {
@@ -403,9 +417,14 @@ var PHASE5_THREADS_TESTS2_ = [
     P5T_.fail = { publish: 'lost' };
     failMsg_(sendThreadsTest(), /No connection/, 'answer lost');
     P5T_.fail = {};
+    okData_(saveThreadsTemplate(TH_TEMPLATE_, 'Mom Threads'));
     var s = okData_(sendThreadsTest());
     assertEq_([P5T_.posts.length - n, s.test.state, s.enabled].join(), '1,posted,false', 'one test post, still off');
     assert_(/^Post uji/.test(P5T_.posts[n].form.text), 'marked as a test');
+    assertEq_(P5T_.posts[n].form.topic_tag, undefined, 'prepared before the topic was chosen');
+    okData_(sendThreadsTest());
+    assertEq_(P5T_.posts[n + 1].form.topic_tag, 'Mom Threads', 'the topic goes with the test post');
+    okData_(saveThreadsTemplate(TH_TEMPLATE_, ''));
     assert_(s.posts.every(function (p) { return p.video_id !== 'TEST'; }), 'not in the episode list');
   }],
 

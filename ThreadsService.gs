@@ -4,7 +4,7 @@
  * Public:
  *   getThreadsStatus()          everything the Settings card shows; no network
  *   checkThreadsConnection()    asks Threads whose token this is
- *   saveThreadsTemplate(text)   stores the template
+ *   saveThreadsTemplate(text, topic)   stores the template and the topic
  *   previewThreadsPost(text)    fills a template with the latest episode; sends nothing
  *   setThreadsEnabled(on)       turns the feature and its own 15-minute trigger on or off
  *   sendThreadsTest()           one real, public test post
@@ -29,7 +29,7 @@
 
 /** Script Properties. Always go through thKey_(). One THREADS_POST_ record per video. */
 var PROP_TH_TOKEN = 'SCIPLORA_THREADS_TOKEN';
-var PROP_TH_CONFIG = 'SCIPLORA_THREADS_CONFIG';   // {enabled, enabledAt, userId, template}
+var PROP_TH_CONFIG = 'SCIPLORA_THREADS_CONFIG';   // {enabled, enabledAt, userId, template, topic}
 var PROP_TH_ACCOUNT = 'SCIPLORA_THREADS_ACCOUNT'; // {hash, seenAt, userId, username, refreshedAt, expiresAt, triedAt, problem, mailedAt}
 var PROP_TH_RUN = 'SCIPLORA_THREADS_RUN';         // {id, until}: the run that is working now
 var PROP_TH_LAST = 'SCIPLORA_THREADS_LAST_RUN';   // {at, message, problem}
@@ -42,6 +42,7 @@ var TH_TRIGGER_MINUTES_ = 15;
 
 var TH_API_ = 'https://graph.threads.com/';
 var TH_TEXT_MAX_ = 500;
+var TH_TOPIC_MAX_ = 50;
 var TH_WAIT_MS_ = 30 * 1000;               // Threads advises about 30 seconds before publishing.
 var TH_RUN_MS_ = 7 * 60 * 1000;            // Apps Script stops a run after 6 minutes.
 var TH_DAY_MS_ = 24 * 60 * 60 * 1000;
@@ -78,17 +79,20 @@ function checkThreadsConnection() {
   });
 }
 
-function saveThreadsTemplate(text) {
+/** @param {string=} topic one topic or community name for every post; '' = none, left out = unchanged */
+function saveThreadsTemplate(text, topic) {
   return apiCall_('saveThreadsTemplate', function () {
     getDatabase_();
     var t = thTemplateRule_(text);
+    var tag = topic === undefined || topic === null ? null : thTopicRule_(topic);
     withLock_(function () {
       var cfg = thConfig_();
       cfg.template = t;
+      if (tag !== null) cfg.topic = tag;
       thWrite_(PROP_TH_CONFIG, cfg);
     });
-    logActivity_('saveThreadsTemplate', 'SYSTEM', '', 'Threads template saved.', 'SUCCESS');
-    return respond_(thStatus_(), 'Template saved.');
+    logActivity_('saveThreadsTemplate', 'SYSTEM', '', 'Threads template and topic saved.', 'SUCCESS');
+    return respond_(thStatus_(), 'Saved.');
   });
 }
 
@@ -300,6 +304,8 @@ function thSend_(rec, acc, text, allowed) {
   if (!rec.container) {
     var form = { media_type: 'TEXT', text: text };
     if (rec.url) form.link_attachment = rec.url;
+    var topic = thConfig_().topic;
+    if (topic) form.topic_tag = topic;
     var made = thHttp_('v1.0/' + acc.userId + '/threads', { method: 'post', payload: form });
     if (made.code !== 200 || !made.data.id) return thRefused_(rec, made);
     rec.container = String(made.data.id);
@@ -397,6 +403,15 @@ function thTemplateRule_(text) {
 }
 
 /** Fills both placeholders in one pass, so braces inside a title stay as typed. 'Kenapa?' + '.' becomes 'Kenapa?' */
+/** Threads takes one topic per post. A topic with a community's exact name is how a post can reach it. */
+function thTopicRule_(value) {
+  if (typeof value !== 'string') throw new ValidationError('The topic must be text.');
+  var t = value.trim().replace(/^#\s*/, '');
+  if (/[.&\r\n\t]/.test(t)) throw new ValidationError('Threads does not allow a period or & in a topic.');
+  if (t.length > TH_TOPIC_MAX_) throw new ValidationError('The topic can have at most ' + TH_TOPIC_MAX_ + ' characters.');
+  return t;
+}
+
 function thRender_(template, title, url) {
   var name = ytEpisodeTitle_(title);
   return String(template).replace(/\{title\}(\.?)|\{url\}/g, function (m, dot) {
@@ -608,7 +623,7 @@ function thWrite_(name, value) { thProps_().setProperty(thKey_(name), JSON.strin
 
 function thConfig_() {
   var c = thRead_(PROP_TH_CONFIG) || {};
-  return { enabled: c.enabled === true, enabledAt: c.enabledAt || '', userId: c.userId || '', template: c.template || TH_TEMPLATE_ };
+  return { enabled: c.enabled === true, enabledAt: c.enabledAt || '', userId: c.userId || '', template: c.template || TH_TEMPLATE_, topic: c.topic || '' };
 }
 
 function thPost_(videoId) { return thRead_(PROP_TH_POST + videoId); }
@@ -649,6 +664,7 @@ function thStatus_() {
     tokenDaysLeft: thDaysLeft_(acc),
     tokenProblem: (acc && acc.problem) || '',
     template: cfg.template,
+    topic: cfg.topic,
     defaultTemplate: TH_TEMPLATE_,
     preview: thPreview_(cfg.template),
     lastRun: thRead_(PROP_TH_LAST),

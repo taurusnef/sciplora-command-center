@@ -17,7 +17,7 @@ Internal social media management and automation system for **SciPlora** (*Play �
 - **Automation:** Drive folders per episode, rule-based captions per platform, daily reminder and Monday report by email.
 - **YouTube integration:** imports the Shorts already on a channel and records their public numbers.
 - **Careful with data:** validation on the server, locked writes, duplicate prevention, append-only analytics history. Missing numbers are shown as missing, never guessed.
-- **Tested:** 188 local checks with in-memory mocks of the Google services. The suites also run inside Apps Script on a temporary spreadsheet.
+- **Tested:** 189 local checks with in-memory mocks of the Google services. The suites also run inside Apps Script on a temporary spreadsheet.
 
 ## Try it locally
 
@@ -180,7 +180,7 @@ Every public function returns `{ success: boolean, data: any, message: string }`
 | | `getEpisodeAnalytics(episodeId)` | Snapshot history per platform |
 | | `getAnalyticsTrends({granularity, periods})` | Gains per week or month (differences between snapshots) |
 | Settings | `getSettings()`, `updateSetting(key, value)` | Changing `daily_job_hour` / `weekly_report_hour` moves an installed trigger |
-| Threads | `getThreadsStatus()`, `checkThreadsConnection()`, `saveThreadsTemplate(text)`, `previewThreadsPost(text?)`, `setThreadsEnabled(on)`, `sendThreadsTest()`, `retryThreadsPost(videoId)` | Settings card. The test post is real and public |
+| Threads | `getThreadsStatus()`, `checkThreadsConnection()`, `saveThreadsTemplate(text, topic?)`, `previewThreadsPost(text?)`, `setThreadsEnabled(on)`, `sendThreadsTest()`, `retryThreadsPost(videoId)` | Settings card. The test post is real and public |
 | | `runThreadsJob()` | 15-minute trigger handler; does nothing while the feature is off |
 | Tests | `runPhase0Tests()` … `runPhase4Tests()` | Temporary spreadsheet and Drive folder, moved to the trash afterwards |
 
@@ -416,7 +416,7 @@ The channel is on another Google account than the dashboard, so it needs its own
 - **Public functions:** `getYouTubeUploadStatus()`, `startYouTubeUploadAuth()`, `youTubeUploadCallback(e)`, `uploadYouTubeTestVideo(link)`, `disconnectYouTubeUpload()`.
 
 ### Automatic Threads posts (off by default)
-**Settings → Automatic Threads posts** publishes one text post with the YouTube link for every new video, Short or long. The video is not uploaded to Threads. **Tried with the real Threads on 2026-12-28:** a Meta app without App Review published one test post, and it opens without signing in. Not proven yet: an automatic post for a new video and the token renewal. With another app or account, send a test post first and look at it while signed out.
+**Settings → Automatic Threads posts** publishes one text post with the YouTube link for every new video, Short or long. The video is not uploaded to Threads. **Tried with the real Threads on 2026-12-28:** a Meta app without App Review published one test post, and it opens without signing in. Automatic posts for two new Shorts followed on 2026-12-29 and 2026-12-30. Not proven yet: an automatic post for a long video and the token renewal. With another app or account, send a test post first and look at it while signed out.
 
 One-time setup, done by the owner:
 
@@ -429,6 +429,7 @@ One-time setup, done by the owner:
 
 How it behaves:
 - **Text:** the template with `{title}` and `{url}`. The title is used without `| SciPlora` and hashtags, and a full stop after a title that ends in `?` or `!` is left out. Threads allows 500 characters and counts an emoji as 3 or 4 or more. A longer text is refused with a message, never cut off. Threads makes only the first hashtag clickable.
+- **Topic / community:** optional, one per post, at most 50 characters, without a period or `&`. The Threads API has no setting for communities, only this topic. Type a community's name exactly as Threads shows it; a real test post on 2026-12-30 got the community's label and showed on the community page for the posting account, which is a member. Whether other members see it is up to Threads and not proven. When it is empty, Threads uses the first hashtag of the text.
 - **Only new videos:** public on the connected channel, and public after you turned the feature on. YouTube's own publish time decides, not the typed one. Turning it off and on starts again from that moment. A Short that is held in Sync YouTube is not posted until you add it.
 - **Long videos** (over 3 minutes) get the same template with their normal `watch` link. They do not become episodes in the dashboard. Live streams and premieres wait until they are over.
 - **At most one post per video and per episode.** A record is stored before Threads is contacted, only one run works at a time, and after a lost answer the same prepared post is asked about instead of making a new one. If Threads cannot say what happened, the post is marked FAILED and you decide.
@@ -479,7 +480,7 @@ clasp push
    - `runPhase5ImportTests`: expect 9/9 (fake YouTube).
    - `runPhase5UploadTests`: expect 10/10 (fake Google).
    - `runPhase5PublishTests`: expect 12/12 (fake YouTube).
-   - `runPhase5ThreadsTests`: expect 11/11, and `runPhase5ThreadsTests2`: expect 15/15 (fake Threads).
+   - `runPhase5ThreadsTests`: expect 12/12, and `runPhase5ThreadsTests2`: expect 15/15 (fake Threads). While automatic posts are on, start the Phase 5 suites right after a 15-minute run (see **Executions**): they replace the connected channel for a few minutes, and a real run in that time could skip a new video.
    - `runPhase5Tests`: expect 12/12. It uses a fake YouTube, so it does not prove the real connection.
 
    The Phase 1–5 suites use a temporary spreadsheet and a temporary Drive folder (both trashed afterwards), capture emails instead of sending them, and never create triggers.
@@ -514,7 +515,7 @@ clasp push
 
 | Command | Purpose |
 |---|---|
-| `npm test` | Runs all suites against mocks (188 checks) |
+| `npm test` | Runs all suites against mocks (189 checks) |
 | `node tests/dev-server.js` | Dashboard preview with fake demo data at http://localhost:8765 |
 | `node tests/dev-server.js --empty` | Preview with an empty database |
 | `node tests/dev-server.js --no-token` | Preview the Threads card before its setup |
